@@ -1,45 +1,115 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 
 const workflowData = [
-  ["01 · Customer data","Start with the customer story.","Profile, tenure, contract and service attributes become the input to the prediction layer."],
-  ["02 · ML prediction","Turn customer attributes into risk.","The selected Random Forest model produces a probability score that can be consumed by the product layer."],
-  ["03 · SHAP analysis","Explain why the score changed.","Feature-level contributions surface the strongest risk drivers instead of leaving the prediction as a black box."],
-  ["04 · Retention action","Convert risk into a next step.","Prioritize the customer and recommend an intervention based on the strongest signals."]
+  ["01 · Customer data", "Start with the customer story.", "Profile, tenure, contract and service attributes become the input to the prediction layer."],
+  ["02 · ML prediction", "Turn customer attributes into risk.", "The selected Random Forest model produces a probability score that can be consumed by the product layer."],
+  ["03 · SHAP analysis", "Explain why the score changed.", "Feature-level contributions surface the strongest risk drivers instead of leaving the prediction as a black box."],
+  ["04 · Retention action", "Convert risk into a next step.", "Prioritize the customer and recommend an intervention based on the strongest signals."],
 ];
 
-const defaults = { tenure: 65, charges: 29, contract: "monthly" };
+const DEFAULT_ANALYTICS = {
+  total_customers: 7043,
+  overall_churn_rate: 26.5,
+  contracts: [
+    { contract: "Month-to-month", churn_rate: 42.7 },
+    { contract: "One year", churn_rate: 11.3 },
+    { contract: "Two year", churn_rate: 2.8 },
+  ],
+};
 
-function scoreCustomer(tenure, charges, contract) {
-  let risk = 0.22;
-  risk += Math.max(0, (48 - tenure) / 48) * 0.25;
-  risk += Math.max(0, (charges - 55) / 65) * 0.12;
-  risk += contract === "monthly" ? 0.28 : contract === "one" ? 0.10 : -0.08;
+const PERSONA_PRESETS = [
+  {
+    label: "High-risk newcomer",
+    tenure: 2,
+    charges: 99,
+    contract: "monthly",
+    internetService: "Fiber optic",
+    techSupport: "No",
+    onlineSecurity: "No",
+    paymentMethod: "Electronic check",
+  },
+  {
+    label: "Mid-risk switcher",
+    tenure: 40,
+    charges: 65,
+    contract: "monthly",
+    internetService: "Fiber optic",
+    techSupport: "No",
+    onlineSecurity: "No",
+    paymentMethod: "Electronic check",
+  },
+  {
+    label: "Loyal two-year",
+    tenure: 60,
+    charges: 45,
+    contract: "two",
+    internetService: "DSL",
+    techSupport: "Yes",
+    onlineSecurity: "Yes",
+    paymentMethod: "Bank transfer (automatic)",
+  },
+];
+
+const defaults = {
+  tenure: 40,
+  charges: 65,
+  contract: "monthly",
+  internetService: "Fiber optic",
+  techSupport: "No",
+  onlineSecurity: "No",
+  paymentMethod: "Electronic check",
+};
+
+const TABS = [
+  ["overview", "Overview"],
+  ["predict", "Predict churn"],
+  ["analytics", "Analytics"],
+  ["explain", "Explainability"],
+  ["history", "History"],
+];
+
+function scoreCustomer(tenure, charges, contract, internetService, techSupport, onlineSecurity) {
+  let risk = 0.08;
+  risk += Math.max(0, (48 - tenure) / 48) * 0.24;
+  risk += Math.max(0, (charges - 40) / 80) * 0.14;
+  risk += contract === "monthly" ? 0.26 : contract === "one" ? 0.10 : -0.05;
+  if (internetService === "Fiber optic") risk += 0.06;
+  if (techSupport === "No") risk += 0.05;
+  if (onlineSecurity === "No") risk += 0.04;
   return Math.max(0.03, Math.min(0.97, risk));
 }
 
 function getRiskClass(risk) {
-  return risk < 0.40 ? "low" : risk < 0.70 ? "medium" : "high";
+  return risk < 0.25 ? "low" : risk < 0.50 ? "medium" : "high";
 }
 
 function getRiskLabel(risk) {
-  return risk < 0.40 ? "Low risk" : risk < 0.70 ? "Medium risk" : "High risk";
+  return risk < 0.25 ? "Low risk" : risk < 0.50 ? "Medium risk" : "High risk";
 }
 
 function getRecommendation(risk) {
-  if (risk >= 0.70) return [
-    "Prioritize this customer.",
-    "Offer a contract incentive and technical support option to reduce churn risk."
-  ];
-  if (risk >= 0.40) return [
-    "Monitor this customer.",
-    "Consider proactive outreach and a service review before risk increases."
-  ];
+  if (risk >= 0.50) {
+    return [
+      "Prioritize this customer.",
+      "Offer a contract incentive and technical support option to reduce churn risk.",
+    ];
+  }
+  if (risk >= 0.25) {
+    return [
+      "Monitor this customer.",
+      "Consider proactive outreach and a service review before risk increases.",
+    ];
+  }
   return [
     "Maintain the relationship.",
-    "Customer signals are relatively stable. Continue engagement and monitor changes."
+    "Customer signals are relatively stable. Continue engagement and monitor changes.",
   ];
+}
+
+function formatContractLabel(contract) {
+  return contract === "monthly" ? "Month-to-month" : contract === "one" ? "One year" : "Two year";
 }
 
 export default function Home() {
@@ -48,27 +118,51 @@ export default function Home() {
   const [tenure, setTenure] = useState(defaults.tenure);
   const [charges, setCharges] = useState(defaults.charges);
   const [contract, setContract] = useState(defaults.contract);
+  const [internetService, setInternetService] = useState(defaults.internetService);
+  const [techSupport, setTechSupport] = useState(defaults.techSupport);
+  const [onlineSecurity, setOnlineSecurity] = useState(defaults.onlineSecurity);
+  const [paymentMethod, setPaymentMethod] = useState(defaults.paymentMethod);
+
   const [toast, setToast] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [apiPrediction, setApiPrediction] = useState(null);
   const [isPredicting, setIsPredicting] = useState(false);
   const [predictionError, setPredictionError] = useState(null);
+  const [predictionHistory, setPredictionHistory] = useState([]);
+  const [analyticsData, setAnalyticsData] = useState(DEFAULT_ANALYTICS);
+
+  useEffect(() => {
+    const API_URL = process.env.NEXT_PUBLIC_API_URL;
+    if (!API_URL) return;
+
+    let active = true;
+    fetch(`${API_URL}/analytics`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data?.contracts?.length) {
+          setAnalyticsData(data);
+        }
+      })
+      .catch(() => {
+        // Retain verified static Telco dataset defaults if backend is warming or offline.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const prediction = useMemo(() => {
-    const risk = scoreCustomer(tenure, charges, contract);
+    const risk = scoreCustomer(tenure, charges, contract, internetService, techSupport, onlineSecurity);
     const rc = getRiskClass(risk);
-    const contractImpact = contract === "monthly" ? 0.28 : contract === "one" ? 0.12 : 0.05;
-    const tenureImpact = Math.max(0.02, ((48 - tenure) / 48) * 0.24);
-    const chargesImpact = Math.max(0.02, (Math.max(0, charges - 35) / 85) * 0.18);
-    const supportImpact = risk > 0.70 ? 0.11 : risk > 0.40 ? 0.07 : 0.03;
     return {
-      risk, rc, pct: (risk * 100).toFixed(1),
+      risk,
+      rc,
+      pct: (risk * 100).toFixed(1),
       label: getRiskLabel(risk),
-      contractImpact, tenureImpact, chargesImpact, supportImpact,
-      recommendation: getRecommendation(risk)
+      recommendation: getRecommendation(risk),
     };
-  }, [tenure, charges, contract]);
+  }, [tenure, charges, contract, internetService, techSupport, onlineSecurity]);
 
   const displayedPrediction = apiPrediction
     ? {
@@ -78,9 +172,8 @@ export default function Home() {
         risk: Number(apiPrediction.churn_probability),
       }
     : prediction;
-  
-  const displayedRecommendation = apiPrediction?.recommendations?.actions
-    ?.length
+
+  const displayedRecommendation = apiPrediction?.recommendations?.actions?.length
     ? {
         title: apiPrediction.recommendations.actions[0].action,
         text: apiPrediction.recommendations.actions
@@ -92,7 +185,7 @@ export default function Home() {
         title: prediction.recommendation[0],
         text: prediction.recommendation[1],
       };
-  
+
   function notify(message) {
     setToast(message);
     window.clearTimeout(window.__churnToast);
@@ -104,123 +197,274 @@ export default function Home() {
     setMenuOpen(false);
   }
 
+  function clearStalePrediction() {
+    setApiPrediction(null);
+    setPredictionError(null);
+  }
+
   function buildCustomerPayload() {
+    const hasInternet = internetService !== "No";
     return {
-        gender: "Male",
-        SeniorCitizen: 0,
-        Partner: "Yes",
-        Dependents: "No",
-
-        tenure: Number(tenure),
-
-        PhoneService: "Yes",
-        MultipleLines: "No",
-        OnlineSecurity: "No",
-        OnlineBackup: "No",
-        DeviceProtection: "No",
-        TechSupport: "No",
-        StreamingTV: "No",
-        StreamingMovies: "No",
-        PaperlessBilling: "Yes",
-
-        MonthlyCharges: Number(charges),
-        TotalCharges: Number(tenure) * Number(charges),
-
-        Contract:
-            contract === "monthly"
-                ? "Month-to-month"
-                : contract === "one"
-                ? "One year"
-                : "Two year",
-
-        PaymentMethod: "Electronic check",
-        InternetService: "Fiber optic"
+      gender: "Male",
+      SeniorCitizen: 0,
+      Partner: "Yes",
+      Dependents: "No",
+      tenure: Number(tenure),
+      PhoneService: "Yes",
+      MultipleLines: "No",
+      OnlineSecurity: hasInternet ? onlineSecurity : "No internet service",
+      OnlineBackup: hasInternet ? "No" : "No internet service",
+      DeviceProtection: hasInternet ? "No" : "No internet service",
+      TechSupport: hasInternet ? techSupport : "No internet service",
+      StreamingTV: hasInternet ? "No" : "No internet service",
+      StreamingMovies: hasInternet ? "No" : "No internet service",
+      PaperlessBilling: "Yes",
+      MonthlyCharges: Number(charges),
+      TotalCharges: Number(tenure) * Number(charges),
+      Contract: formatContractLabel(contract),
+      PaymentMethod: paymentMethod,
+      InternetService: internetService,
     };
   }
-  
+
   async function runPrediction() {
+    const API_URL = process.env.NEXT_PUBLIC_API_URL;
+    if (!API_URL) {
+      const msg = "NEXT_PUBLIC_API_URL is not configured.";
+      setPredictionError(msg);
+      notify(msg);
+      return;
+    }
+
     setIsPredicting(true);
     setPredictionError(null);
 
     try {
-        const customerData = buildCustomerPayload();
-        console.log("===== REQUEST =====");
-        console.log(customerData);
+      const customerData = buildCustomerPayload();
+      const response = await fetch(`${API_URL}/predict`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(customerData),
+      });
 
-        const API_URL = process.env.NEXT_PUBLIC_API_URL;
-        const response = await fetch(`${API_URL}/predict`, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify(customerData)
-        });
-        
-        console.log("Status:", response.status);
-        
-        const rawResponse = await response.text();
-      
-        console.log("========= RESPONSE =======");
-        console.log(rawResponse)
+      const rawResponse = await response.text();
+      if (!response.ok) {
+        throw new Error(`Backend returned ${response.status}: ${rawResponse}`);
+      }
 
-        if (!response.ok) {
-          throw new Error(
-            `Backend returned ${response.status}: ${rawResponse}`
-          );
-        }
+      const result = JSON.parse(rawResponse);
+      setApiPrediction(result);
 
-        const result = JSON.parse(rawResponse);
+      setPredictionHistory((prev) => [
+        {
+          id: `CUST_${10294 + prev.length}`,
+          summary: `${tenure} mo · ${formatContractLabel(contract)} · $${charges}`,
+          pct: Number(result.churn_percentage).toFixed(1),
+          riskLevel: result.risk_level,
+          time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        },
+        ...prev.slice(0, 7),
+      ]);
 
-        console.log("Parsed prediction:", result);
-
-        setApiPrediction(result);
-
-        notify("Predicted...");
-
+      notify("Live Random Forest prediction updated.");
     } catch (error) {
-        console.log("======== PREDICTION ERROR =======")
-        console.error("Prediction error:", error);
-        console.error("API URL:", process.env.NEXT_PUBLIC_API_URL);
-        setPredictionError(error.message);
-
-        notify(`Prediction failed: ${error.message}`);
-
+      console.error("Prediction error:", error);
+      setPredictionError(error.message);
+      notify(`Prediction failed: ${error.message}`);
     } finally {
-        setIsPredicting(false);
+      setIsPredicting(false);
     }
-}
+  }
+
+  function applyPreset(preset) {
+    setTenure(preset.tenure);
+    setCharges(preset.charges);
+    setContract(preset.contract);
+    setInternetService(preset.internetService);
+    setTechSupport(preset.techSupport);
+    setOnlineSecurity(preset.onlineSecurity);
+    setPaymentMethod(preset.paymentMethod);
+    clearStalePrediction();
+    notify(`Preset applied: ${preset.label}`);
+  }
 
   function resetPrediction() {
     setTenure(defaults.tenure);
     setCharges(defaults.charges);
     setContract(defaults.contract);
-    setApiPrediction(null);
-    setPredictionError(null);
+    setInternetService(defaults.internetService);
+    setTechSupport(defaults.techSupport);
+    setOnlineSecurity(defaults.onlineSecurity);
+    setPaymentMethod(defaults.paymentMethod);
+    clearStalePrediction();
     setAppTab("overview");
     notify("Customer prediction reset.");
   }
 
-  function handleTenureChange(value) {
-    setTenure(Number(value));
-    setApiPrediction(null);
-    setPredictionError(null);
+  function handleInternetChange(value) {
+    setInternetService(value);
+    if (value === "No") {
+      setTechSupport("No internet service");
+      setOnlineSecurity("No internet service");
+    } else {
+      if (techSupport === "No internet service") setTechSupport("No");
+      if (onlineSecurity === "No internet service") setOnlineSecurity("No");
+    }
+    clearStalePrediction();
   }
 
-  function handleChargesChange(value) {
-    setCharges(Number(value));
-    setApiPrediction(null);
-    setPredictionError(null);
+  function openAnalytics() {
+    setAppTab("analytics");
+    scrollTo("preview");
   }
-
-  function handleContractChange(value) {
-    setContract(value);
-    setApiPrediction(null);
-    setPredictionError(null);
-  }
-
-  function openAnalytics() { setAppTab("analytics"); scrollTo("preview"); }
 
   const contractName = contract === "monthly" ? "Monthly" : contract === "one" ? "1 year" : "2 year";
+  const hasInternet = internetService !== "No";
+
+  function renderControls() {
+    return (
+      <>
+        <div className="preset-row">
+          <span className="preset-label">Quick test personas:</span>
+          <div className="preset-actions">
+            {PERSONA_PRESETS.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                className="preset-btn"
+                onClick={() => applyPreset(preset)}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="interactive-controls">
+          <div className="control">
+            <label>
+              Tenure <output>{tenure}</output> mo
+            </label>
+            <input
+              type="range"
+              min="1"
+              max="72"
+              value={tenure}
+              onChange={(e) => {
+                setTenure(Number(e.target.value));
+                clearStalePrediction();
+              }}
+            />
+          </div>
+          <div className="control">
+            <label>
+              Monthly charges <output>${charges}</output>
+            </label>
+            <input
+              type="range"
+              min="20"
+              max="120"
+              value={charges}
+              onChange={(e) => {
+                setCharges(Number(e.target.value));
+                clearStalePrediction();
+              }}
+            />
+          </div>
+          <div className="control">
+            <label>Contract</label>
+            <select
+              value={contract}
+              onChange={(e) => {
+                setContract(e.target.value);
+                clearStalePrediction();
+              }}
+            >
+              <option value="monthly">Month-to-month</option>
+              <option value="one">One year</option>
+              <option value="two">Two year</option>
+            </select>
+          </div>
+          <button
+            className="predict-btn"
+            onClick={runPrediction}
+            disabled={isPredicting}
+          >
+            {isPredicting ? "Predicting..." : "Run prediction →"}
+          </button>
+
+          <div className="controls-secondary">
+            <div className="control">
+              <label>Internet service</label>
+              <select
+                value={internetService}
+                onChange={(e) => handleInternetChange(e.target.value)}
+              >
+                <option value="Fiber optic">Fiber optic</option>
+                <option value="DSL">DSL</option>
+                <option value="No">No internet</option>
+              </select>
+            </div>
+            <div className="control">
+              <label>Tech support</label>
+              <select
+                value={hasInternet ? techSupport : "No internet service"}
+                disabled={!hasInternet}
+                onChange={(e) => {
+                  setTechSupport(e.target.value);
+                  clearStalePrediction();
+                }}
+              >
+                {hasInternet ? (
+                  <>
+                    <option value="No">No</option>
+                    <option value="Yes">Yes</option>
+                  </>
+                ) : (
+                  <option value="No internet service">No internet service</option>
+                )}
+              </select>
+            </div>
+            <div className="control">
+              <label>Online security</label>
+              <select
+                value={hasInternet ? onlineSecurity : "No internet service"}
+                disabled={!hasInternet}
+                onChange={(e) => {
+                  setOnlineSecurity(e.target.value);
+                  clearStalePrediction();
+                }}
+              >
+                {hasInternet ? (
+                  <>
+                    <option value="No">No</option>
+                    <option value="Yes">Yes</option>
+                  </>
+                ) : (
+                  <option value="No internet service">No internet service</option>
+                )}
+              </select>
+            </div>
+            <div className="control">
+              <label>Payment method</label>
+              <select
+                value={paymentMethod}
+                onChange={(e) => {
+                  setPaymentMethod(e.target.value);
+                  clearStalePrediction();
+                }}
+              >
+                <option value="Electronic check">Electronic check</option>
+                <option value="Mailed check">Mailed check</option>
+                <option value="Bank transfer (automatic)">Bank transfer (auto)</option>
+                <option value="Credit card (automatic)">Credit card (auto)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
 
   return (
     <>
@@ -292,11 +536,11 @@ export default function Home() {
                 <span>ROC-AUC</span>
               </div>
               <div>
-                <strong>94%</strong>
-                <span>Churn recall</span>
+                <strong>87.4%</strong>
+                <span>Churn recall (@ 0.25)</span>
               </div>
               <div>
-                <strong>7,043</strong>
+                <strong>{analyticsData.total_customers.toLocaleString()}</strong>
                 <span>Customers analyzed</span>
               </div>
             </div>
@@ -309,7 +553,7 @@ export default function Home() {
               <div className="orbit orbit-1" />
               <div className="orbit orbit-2" />
               <div className="signal-card card-one">
-                <span>Risk score</span>
+                <span>{apiPrediction ? "Live risk score" : "Preview score"}</span>
                 <b>{displayedPrediction.pct}%</b>
                 <small className={`status-${displayedPrediction.rc}`}>
                   {displayedPrediction.label}
@@ -322,8 +566,12 @@ export default function Home() {
               </div>
               <div className="signal-card card-three">
                 <span>Top driver</span>
-                <b>Contract</b>
-                <small>Month-to-month</small>
+                <b>
+                  {apiPrediction?.drivers?.[0]?.feature || "Contract"}
+                </b>
+                <small>
+                  {apiPrediction?.drivers?.[0]?.display_name || formatContractLabel(contract)}
+                </small>
               </div>
             </div>
           </div>
@@ -405,7 +653,7 @@ export default function Home() {
                 <span className="dot" />
               </div>
               <strong>92.3%</strong>
-              <p>ROC-AUC achieved by the selected model.</p>
+              <p>ROC-AUC achieved by the selected Random Forest model.</p>
               <div className="metric-line">
                 <span />
               </div>
@@ -441,7 +689,7 @@ export default function Home() {
                     {
                       [
                         "Profile + services",
-                        "RandomForest inference",
+                        "Random Forest inference",
                         "Why the score changed",
                         "Prioritized response",
                       ][i]
@@ -481,18 +729,12 @@ export default function Home() {
                 <span className="brand-mark small">C</span> ChurnIQ
               </div>
               <div className="app-status">
-                <span /> Model online
+                <span /> {apiPrediction ? "Live API scored" : "Preview · Ready for FastAPI"}
               </div>
             </div>
             <div className="app-body">
               <aside className="app-side">
-                {[
-                  ["overview", "Overview"],
-                  ["predict", "Predict churn"],
-                  ["analytics", "Analytics"],
-                  ["explain", "Explainability"],
-                  ["history", "History"],
-                ].map(([id, label]) => (
+                {TABS.map(([id, label]) => (
                   <button
                     key={id}
                     className={appTab === id ? "side-active" : ""}
@@ -512,9 +754,21 @@ export default function Home() {
                   <button onClick={resetPrediction}>Reset</button>
                 </div>
 
+                <div className="mobile-tabs">
+                  {TABS.map(([id, label]) => (
+                    <button
+                      key={id}
+                      className={appTab === id ? "side-active" : ""}
+                      onClick={() => setAppTab(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
                 <div className="app-metrics">
                   <div className={`risk-card risk-${displayedPrediction.rc}`}>
-                    <small>Churn probability</small>
+                    <small>{apiPrediction ? "Churn probability" : "Estimated probability"}</small>
                     <strong
                       className={`risk-number risk-${displayedPrediction.rc}`}
                     >
@@ -541,95 +795,62 @@ export default function Home() {
                   <div>
                     <small>Contract</small>
                     <strong>{contractName}</strong>
-                    <span>Primary driver</span>
+                    <span>{internetService}</span>
                   </div>
                 </div>
 
-                {appTab === "overview" && (
-                  <>
-                    <div className="interactive-controls">
-                      <div className="control">
-                        <label>
-                          Tenure <output>{tenure}</output> mo
-                        </label>
-                        <input
-                          type="range"
-                          min="1"
-                          max="72"
-                          value={tenure}
-                          onChange={(e) => handleTenureChange(e.target.value)}
-                        />
-                      </div>
-                      <div className="control">
-                        <label>
-                          Monthly charges <output>{charges}</output>
-                        </label>
-                        <input
-                          type="range"
-                          min="20"
-                          max="120"
-                          value={charges}
-                          onChange={(e) => handleChargesChange(e.target.value)}
-                        />
-                      </div>
-                      <div className="control">
-                        <label>Contract</label>
-                        <select
-                          value={contract}
-                          onChange={(e) => handleContractChange(e.target.value)}
-                        >
-                          <option value="monthly">Month-to-month</option>
-                          <option value="one">One year</option>
-                          <option value="two">Two year</option>
-                        </select>
-                      </div>
-                      <button
-                        className="predict-btn"
-                        onClick={runPrediction}
-                        disabled={isPredicting}
-                      >
-                        {" "}
-                        {isPredicting ? "Predicting..." : "Run prediction →"}
+                {predictionError && (
+                  <div className="error-banner" role="alert">
+                    <span>Unable to reach prediction API: {predictionError}</span>
+                    <div className="error-actions">
+                      <button type="button" onClick={runPrediction} disabled={isPredicting}>
+                        Retry
+                      </button>
+                      <button type="button" onClick={() => setPredictionError(null)}>
+                        Dismiss
                       </button>
                     </div>
+                  </div>
+                )}
+
+                {appTab === "overview" && (
+                  <>
+                    {renderControls()}
                     <div className="app-lower">
                       <div className="shap-box">
                         <div className="box-head">
                           <b>Why this customer is at risk</b>
-                          <span>SHAP · Random Forest</span>
+                          <span>
+                            {apiPrediction ? "SHAP · Random Forest" : "Run prediction for SHAP"}
+                          </span>
                         </div>
                         {apiPrediction?.drivers?.length ? (
-                          apiPrediction.drivers.map((driver, index) => (
-                            <div className="bar-row" key={`${driver.feature}-${index}`}>
-                              <span>{driver.display_name}</span>
-                              <i>
-                                <em
-                                  style={{
-                                    width: `${Math.min(
-                                      100,
-                                      Math.max(
-                                        10,
-                                        Math.abs(driver.impact) * 100
-                                      )
-                                    )}%`,
-                                  }}
-                                />
-                              </i>
-                              <b
-                                className={
-                                  driver.direction === "reduces_risk"
-                                    ? "risk-reducing"
-                                    : ""
-                                }
-                              >
-                                {driver.direction === "reduces_risk" ? "" : "+"}
-                                {Number(driver.impact).toFixed(2)}
-                              </b>
-                            </div>
-                          ))
+                          apiPrediction.drivers.map((driver, index) => {
+                            const reduces = driver.direction === "reduces_risk";
+                            return (
+                              <div className="bar-row" key={`${driver.feature}-${index}`}>
+                                <span>{driver.display_name}</span>
+                                <i>
+                                  <em
+                                    className={reduces ? "bar-safe" : "bar-risk"}
+                                    style={{
+                                      width: `${Math.min(
+                                        100,
+                                        Math.max(12, Math.abs(driver.impact) * 280)
+                                      )}%`,
+                                    }}
+                                  />
+                                </i>
+                                <b className={reduces ? "risk-reducing" : "risk-increasing"}>
+                                  {reduces ? "" : "+"}
+                                  {Number(driver.impact).toFixed(2)}
+                                </b>
+                              </div>
+                            );
+                          })
                         ) : (
                           <p className="shap-empty">
-                            Run a prediction to view SHAP drivers
+                            Click <strong>Run prediction</strong> to compute live SHAP feature attributions from FastAPI.
                           </p>
                         )}
                       </div>
@@ -646,51 +867,41 @@ export default function Home() {
                 )}
 
                 {appTab === "predict" && (
-                  <div className="view-card">
-                    <span className="pill">Prediction workspace</span>
-                    <h4>Run a customer risk assessment.</h4>
-                    <p>
-                      Adjust the customer profile, then run the prediction. This
-                      UI is ready to connect to your FastAPI endpoint.
-                    </p>
-                    <button
-                      className="predict-btn wide"
-                      onClick={runPrediction}
-                      disabled={isPredicting}
-                    >
-                      {isPredicting ? "Predicting..." : "Run prediction →"}
-                    </button>
-                  </div>
+                  <>
+                    {renderControls()}
+                    <div className="view-card" style={{ marginTop: "12px" }}>
+                      <span className="pill">Prediction workspace</span>
+                      <h4>Live model scoring ready.</h4>
+                      <p>
+                        Adjust tenure, monthly charges, contract, internet service, support, or payment method above,
+                        then click <strong>Run prediction</strong> to score with the FastAPI Random Forest endpoint.
+                      </p>
+                    </div>
+                  </>
                 )}
+
                 {appTab === "analytics" && (
                   <div className="view-card">
-                    <span className="pill">Analytics</span>
-                    <h4>Contract risk concentration</h4>
+                    <span className="pill">Analytics · Telco Dataset</span>
+                    <h4>Contract churn rate</h4>
                     <div className="mini-bars">
-                      <div>
-                        <span>Month-to-month</span>
-                        <i>
-                          <em style={{ width: "88%" }} />
-                        </i>
-                        <b>61.2%</b>
-                      </div>
-                      <div>
-                        <span>One year</span>
-                        <i>
-                          <em style={{ width: "42%" }} />
-                        </i>
-                        <b>24.0%</b>
-                      </div>
-                      <div>
-                        <span>Two year</span>
-                        <i>
-                          <em style={{ width: "25%" }} />
-                        </i>
-                        <b>14.8%</b>
-                      </div>
+                      {analyticsData.contracts.map((row) => (
+                        <div key={row.contract}>
+                          <span>{row.contract}</span>
+                          <i>
+                            <em
+                              style={{
+                                width: `${Math.min(100, Math.max(8, (row.churn_rate / 48) * 100))}%`,
+                              }}
+                            />
+                          </i>
+                          <b>{row.churn_rate.toFixed(1)}%</b>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 )}
+
                 {appTab === "explain" && (
                   <div className="view-card">
                     <span className="pill">SHAP explanation</span>
@@ -698,55 +909,53 @@ export default function Home() {
                     {apiPrediction?.drivers?.length ? (
                       <>
                         <p>
-                          The model identified the following features as
-                          the strongest contributors to this customer's
-                          prediction.
+                          Top 5 TreeExplainer feature contributions computed for this customer profile:
                         </p>
                         <div className="explain-grid">
-                          {apiPrediction.drivers.map((driver, index) => (
-                            <React.Fragment key={`${driver.feature}-${index}`}>
-                              <span>{driver.display_name}</span>
-                              <b
-                                className={
-                                  driver.direction === "reduces_risk"
-                                    ? "risk-reducing"
-                                    : ""
-                                }
-                              >
-                                {driver.direction === "reduces_risk" ? "" : "+"}
-                                {Number(driver.impact).toFixed(2)}
-                              </b>
-                            </React.Fragment>
-                          ))}
+                          {apiPrediction.drivers.map((driver, index) => {
+                            const reduces = driver.direction === "reduces_risk";
+                            return (
+                              <React.Fragment key={`${driver.feature}-${index}`}>
+                                <span>{driver.display_name}</span>
+                                <b className={reduces ? "risk-reducing" : "risk-increasing"}>
+                                  {reduces ? "" : "+"}
+                                  {Number(driver.impact).toFixed(2)}
+                                </b>
+                              </React.Fragment>
+                            );
+                          })}
                         </div>
                       </>
                     ) : (
                       <p>
-                        Run a prediction to view the SHAP-based explanation for
-                        this customer.
+                        Run a live prediction from <strong>Overview</strong> or <strong>Predict churn</strong> to view
+                        SHAP-based feature attributions for this customer.
                       </p>
                     )}
                   </div>
                 )}
+
                 {appTab === "history" && (
                   <div className="view-card">
-                    <span className="pill">Prediction history</span>
-                    <h4>Recent assessments</h4>
-                    <div className="history-row">
-                      <span>Today · CUST_10294</span>
-                      <b>
-                        {displayedPrediction.pct}% ·{" "}
-                        {displayedPrediction.label.replace(" risk", "")}
-                      </b>
-                    </div>
-                    <div className="history-row">
-                      <span>Previous · CUST_10188</span>
-                      <b>28.4% · Low</b>
-                    </div>
-                    <div className="history-row">
-                      <span>Previous · CUST_10071</span>
-                      <b>81.7% · High</b>
-                    </div>
+                    <span className="pill">Session history</span>
+                    <h4>Recent live assessments</h4>
+                    {predictionHistory.length > 0 ? (
+                      predictionHistory.map((item, idx) => (
+                        <div className="history-row" key={`${item.id}-${idx}`}>
+                          <span>
+                            {item.time} · {item.id} ({item.summary})
+                          </span>
+                          <b className={`status-${item.riskLevel}`}>
+                            {item.pct}% · {item.riskLevel}
+                          </b>
+                        </div>
+                      ))
+                    ) : (
+                      <p>
+                        No live predictions recorded in this session yet. Click <strong>Run prediction</strong> to log
+                        and compare customer assessments.
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
@@ -773,32 +982,24 @@ export default function Home() {
           <div className="analytics-panel">
             <div className="panel-head">
               <span>Churn rate by contract</span>
-              <small>Dataset · 7,043 customers</small>
+              <small>Dataset · {analyticsData.total_customers.toLocaleString()} customers</small>
             </div>
-            <div className="contract-row">
-              <span>Month-to-month</span>
-              <i>
-                <em style={{ width: "88%" }} />
-              </i>
-              <b>61.2%</b>
-            </div>
-            <div className="contract-row">
-              <span>One year</span>
-              <i>
-                <em style={{ width: "42%" }} />
-              </i>
-              <b>24.0%</b>
-            </div>
-            <div className="contract-row">
-              <span>Two year</span>
-              <i>
-                <em style={{ width: "25%" }} />
-              </i>
-              <b>14.8%</b>
-            </div>
+            {analyticsData.contracts.map((row) => (
+              <div className="contract-row" key={row.contract}>
+                <span>{row.contract}</span>
+                <i>
+                  <em
+                    style={{
+                      width: `${Math.min(100, Math.max(8, (row.churn_rate / 48) * 100))}%`,
+                    }}
+                  />
+                </i>
+                <b>{row.churn_rate.toFixed(1)}%</b>
+              </div>
+            ))}
             <div className="donut">
               <span>
-                <strong>26.5%</strong>
+                <strong>{analyticsData.overall_churn_rate.toFixed(1)}%</strong>
                 <small>overall churn</small>
               </span>
             </div>
