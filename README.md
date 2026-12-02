@@ -1,686 +1,197 @@
 # ChurnIQ — Customer Churn Prediction & Retention Intelligence Platform
 
-> An end-to-end, explainable customer churn intelligence platform that predicts customer churn risk, explains the key drivers behind each prediction, and converts model outputs into actionable retention recommendations.
+> An end-to-end, explainable customer churn intelligence platform that predicts customer churn probability, surfaces per-customer SHAP feature attributions, and converts risk signals into actionable retention recommendations.
 
-** Live Application --> https://churniq-next.vercel.app
-<br><br/>
-
+**Live Frontend (Vercel):** [https://churniq-next.vercel.app](https://churniq-next.vercel.app)  
+**Live Backend API (FastAPI on Vercel):** [https://churniq-server-fast.vercel.app](https://churniq-server-fast.vercel.app)
 
 ---
-<img width="1142" height="575" alt="Screenshot 2026-08-13 191639" src="https://github.com/user-attachments/assets/156248ec-5785-4f17-9c1c-7be195afd966" />
-<img width="1047" height="373" alt="Screenshot 2026-08-13 191809" src="https://github.com/user-attachments/assets/99d44d62-6dee-4ab0-8157-b504c6475838" />
-<img width="894" height="546" alt="Screenshot 2026-08-13 191839" src="https://github.com/user-attachments/assets/1e53ed87-dbab-4bd2-b8c3-1b585718eea9" />
 
+## Documentation Suite
 
+Production engineering, product, schema, and UX documentation lives in [`docs/`](./docs):
 
+| Document | Purpose |
+| :--- | :--- |
+| [PRD.md](./docs/PRD.md) | Product requirements, target personas, functional specs, and KPIs |
+| [ARCHITECTURE.md](./docs/ARCHITECTURE.md) | System architecture, offline ML pipeline, CI/CD, and known trade-offs |
+| [TECH_STACK.md](./docs/TECH_STACK.md) | Exact frameworks, ML libraries, infrastructure, and container versions |
+| [DATABASE_SCHEMA.md](./docs/DATABASE_SCHEMA.md) | CSV dataset schemas, 38-feature ML schema, and target PostgreSQL ER model |
+| [API_DOCUMENTATION.md](./docs/API_DOCUMENTATION.md) | FastAPI `/`, `/health`, and `/predict` contracts, thresholds, and examples |
+| [DESIGN.md](./docs/DESIGN.md) | Dark-mode UI tokens, typography, component specs, and responsive rules |
+| [USER_FLOWS.md](./docs/USER_FLOWS.md) | Sequence diagrams, interactive flows, and error/cold-start states |
+| [TASKS.md](./docs/TASKS.md) | Engineering backlog (P0 fixes, testing, bundle optimization, MLOps roadmap) |
+| [ACCEPTANCE_CRITERIA.md](./docs/ACCEPTANCE_CRITERIA.md) | Verifiable QA acceptance criteria with live audit status |
+| [.env.example](./.env.example) | Environment variable template for local development and Vercel deployment |
 
-## 🚀 Why ChurnIQ?
+---
 
-Customer churn is not just a machine-learning problem. A business needs to answer three questions:
+## Why ChurnIQ?
 
-1. **Which customers are likely to churn?**
-2. **Why are they likely to churn?**
-3. **What should the business do about it?**
+Most churn ML projects stop at an offline notebook score. Retention teams need three answers in real time:
 
-A traditional churn model may provide only a probability score. That is often insufficient for business users because a score does not explain the reason behind the prediction or suggest an appropriate response.
-
-**ChurnIQ connects all three stages into a single workflow:**
+1. **Predict:** Which customer is at risk of churning?
+2. **Explain:** Which features drove *this individual customer's* risk score?
+3. **Act:** What concrete retention action should customer success take?
 
 ```text
-Customer Data
-      │
-      ▼
-Preprocessing
-      │
-      ▼
-XGBoost Churn Prediction
-      │
-      ▼
-SHAP Explainability
-      │
-      ▼
-Retention Recommendation
-      │
-      ▼
-Interactive ChurnIQ Interface
-```
-
-The result is a decision-support application rather than just a machine-learning model.
-
----
-
-# 🎯 Business Problem
-
-Telecom companies lose customers for many different reasons, including contract type, tenure, pricing, service configuration, and customer support experience.
-
-The objective of this project is to identify customers with a high probability of churn early enough for a business to take preventive action.
-
-The model is trained using the IBM Telco Customer Churn dataset containing **7,043 customers** and customer/service attributes.
-
-The project prioritizes **recall** because missing an actual churner can be more costly to the business than contacting a customer who ultimately stays.
-
----
-
-# 💡 Solution
-
-ChurnIQ provides an end-to-end ML workflow:
-
-### 1. Predict
-
-The system accepts customer profile and service information and sends it to a FastAPI backend.
-
-The backend preprocesses the data and generates a churn probability using the trained XGBoost model.
-
-### 2. Explain
-
-SHAP is used to identify the most influential features contributing to an individual prediction.
-
-Instead of returning:
-
-```text
-Churn probability: 76%
-```
-
-the system can explain:
-
-```text
-Month-to-month contract      → increases risk
-Short tenure                 → increases risk
-Higher monthly charges       → increases risk
-```
-
-### 3. Act
-
-The strongest risk signals are converted into retention recommendations so that the prediction can support an actual business response.
-
----
-
-# 🧠 Machine Learning Pipeline
-
-```text
-Raw Customer Data
+Customer Profile + Service Data (19 API fields)
         │
         ▼
-Data Cleaning
-        │
-        ├── Handle missing TotalCharges
-        ├── Convert numeric fields
-        └── Encode categorical features
+Preprocessing & StandardScaler (38 aligned features)
         │
         ▼
-Feature Engineering
-        │
-        ├── Label Encoding
-        └── One-Hot Encoding
+RandomForestClassifier (scikit-learn) ──► Risk Tier (Low / Medium / High)
         │
         ▼
-Train/Test Split
+SHAP TreeExplainer ──────────────────────► Top 5 Feature Drivers
         │
         ▼
-SMOTE
+Retention Engine ────────────────────────► Prioritized Action Playbook
         │
         ▼
-StandardScaler
-        │
-        ▼
-Model Comparison
-        │
-        ├── Logistic Regression
-        ├── Random Forest
-        └── XGBoost
-        │
-        ▼
-Best Model: XGBoost
-        │
-        ▼
-SHAP Tree Explainer
-        │
-        ▼
-Prediction + Explanation
-        │
-        ▼
-Retention Recommendation
-```
-
-SMOTE is applied to the training data to address the class imbalance, while scaling is fitted on training data and then applied to the test data. The original project also compares Logistic Regression, Random Forest and XGBoost before selecting XGBoost as the strongest model.
-
----
-
-# 🏆 Model Performance
-
-| Model               | Precision |   Recall | F1-Score |  ROC-AUC |
-| ------------------- | --------: | -------: | -------: | -------: |
-| Logistic Regression |      0.62 |     0.79 |     0.69 |     0.84 |
-| Random Forest       |      0.65 |     0.81 |     0.72 |     0.88 |
-| **XGBoost**         |  **0.68** | **0.85** | **0.75** | **0.90** |
-
-The XGBoost model achieves approximately **0.90 ROC-AUC** with **85% churn recall**, making it the selected production model.
-
-### Why Recall?
-
-The dataset has a significant class imbalance. Optimizing only for accuracy could hide poor churn detection performance.
-
-The project therefore emphasizes:
-
-**Recall → F1 → ROC-AUC**
-
-rather than relying on accuracy alone.
-
----
-
-# 🔍 Explainable AI with SHAP
-
-ChurnIQ uses **SHAP (SHapley Additive exPlanations)** to explain individual predictions.
-
-The explanation layer allows users to understand:
-
-* Which features increased churn risk
-* Which features reduced churn risk
-* The relative impact of each feature
-* Why a particular customer received their risk score
-
-Important churn signals identified in the project include:
-
-* Contract type
-* Tenure
-* Monthly charges
-* Technical support
-* Internet service
-
-The original analysis also identifies contract type and tenure among the strongest churn drivers.
-
----
-
-# 🖥️ ChurnIQ Frontend
-
-The frontend is built as a modern interactive web application rather than a notebook or static model demonstration.
-
-### Main capabilities
-
-* Customer risk profile
-* Dynamic customer inputs
-* Churn probability visualization
-* Low / Medium / High risk classification
-* SHAP driver visualization
-* Retention recommendations
-* Prediction workspace
-* Explainability view
-* Analytics view
-* Prediction history interface
-* Responsive UI
-* API-driven prediction workflow
-
-The frontend sends customer information to the FastAPI backend and renders the actual backend prediction rather than requiring the ML model to run directly inside the browser.
-
----
-
-# ⚙️ Backend API
-
-The FastAPI backend exposes a REST API for model inference.
-
-### Endpoint
-
-```http
-POST /predict
-```
-
-### Example request
-
-```json
-{
-  "gender": "Female",
-  "SeniorCitizen": 0,
-  "Partner": "No",
-  "Dependents": "No",
-  "tenure": 12,
-  "PhoneService": "Yes",
-  "MultipleLines": "No",
-  "OnlineSecurity": "No",
-  "OnlineBackup": "No",
-  "DeviceProtection": "No",
-  "TechSupport": "No",
-  "StreamingTV": "No",
-  "StreamingMovies": "Yes",
-  "PaperlessBilling": "Yes",
-  "MonthlyCharges": 75,
-  "TotalCharges": 900,
-  "Contract": "Month-to-month",
-  "PaymentMethod": "Electronic check",
-  "InternetService": "Fiber optic"
-}
-```
-
-### Example response
-
-```json
-{
-  "prediction": 1,
-  "churn_probability": 0.76,
-  "churn_percentage": 76.0,
-  "risk_level": "high",
-  "model": "XGBoost",
-  "drivers": [],
-  "recommendations": {}
-}
-```
-
-The exact SHAP driver and recommendation contents depend on the customer profile being evaluated.
-
----
-
-# 🏗️ System Architecture
-
-```text
-                         CHURNIQ
-                            │
-             ┌──────────────┴──────────────┐
-             │                             │
-             ▼                             ▼
-      Next.js Frontend              FastAPI Backend
-             │                             │
-             │ HTTPS / REST API            │
-             └──────────────► /predict ───┤
-                                           │
-                                    Preprocessing
-                                           │
-                                           ▼
-                                      XGBoost Model
-                                           │
-                                           ▼
-                                        SHAP
-                                           │
-                                           ▼
-                                   Recommendations
-                                           │
-                                           ▼
-                                      JSON Response
-                                           │
-             ◄─────────────────────────────┘
-             │
-             ▼
-       Risk + Drivers + Action
+Next.js Interactive Dashboard (churniq-next.vercel.app)
 ```
 
 ---
 
-# 🐳 Dockerized Architecture
+## Model Performance & Training Pipeline
 
-Both the frontend and backend are containerized.
+The model is trained on the **IBM Telco Customer Churn dataset (7,043 customers)** enriched with simulated 90-day behavioral engagement telemetry (`churn-backend/simulation/customer_behavior.py` + `src/behavioral_features.py` -> `master_training_data.csv`, 38 encoded features after dummy expansion):
 
-```text
-                    Docker
-                       │
-          ┌────────────┴────────────┐
-          │                         │
-          ▼                         ▼
-   Frontend Container         Backend Container
-       Next.js                    FastAPI
-       :3000                       :8000
-          │                         │
-          └────────── API ──────────┘
-                     │
-              XGBoost + SHAP
-```
+1. Clean `TotalCharges`, encode binary/ordinal & one-hot features.
+2. Perform an `80/20` train/test split (`random_state=42`, `n_test=1,407`).
+3. Apply **SMOTE** strictly on the training set (preventing synthetic data leakage).
+4. Fit `StandardScaler` on resampled training data and transform the test set.
+5. Benchmark `LogisticRegression`, `RandomForestClassifier`, and `XGBClassifier` (`churn-backend/training/train_churn_model.py`).
 
-### Backend container
+### Verified Benchmark (`churn-backend/data/master_training_data.csv`, Test Set `n = 1,407`)
 
-Contains:
+| Model | ROC-AUC | Churn Recall (@ 0.50) | Churn Precision (@ 0.50) | F1-Score |
+| :--- | :---: | :---: | :---: | :---: |
+| Logistic Regression | 0.9193 | 0.7005 | 0.7892 | 0.7422 |
+| **Random Forest (Production `model.pkl`)** | **0.9232** | **0.7032** | **0.8092** | **0.7525** |
+| XGBoost | 0.9112 | 0.7059 | 0.7904 | 0.7458 |
 
-* FastAPI
-* Python dependencies
-* preprocessing pipeline
-* trained XGBoost model
-* SHAP
-* recommendation logic
+> At the operational medium-risk screening boundary (`probability >= 0.25`), the production Random Forest achieves **87.43% churn recall** (`0.5717` precision, `0.6913` F1).
 
-### Frontend container
-
-Contains:
-
-* Next.js
-* React
-* production build
-* frontend dependencies
-
-This allows the ML backend and frontend to be developed, tested, and deployed independently.
+### API Risk Classification Thresholds (`churn-backend/main.py`)
+- **Low Risk (Green):** `probability < 0.25`
+- **Medium Risk (Amber):** `0.25 <= probability < 0.50`
+- **High Risk (Red):** `probability >= 0.50` (`Critical` priority escalation at `>= 0.60`)
 
 ---
 
-# ☁️ Deployment
-
-The application is deployed as two services:
-
-```text
-Frontend
-https://churniq-analysis-next.onrender.com
-
-Backend
-https://churniq-fastapi-server.onrender.com
-```
-
-### Production request flow
-
-```text
-User
- │
- ▼
-ChurnIQ Frontend
- │
- │ POST /predict
- ▼
-FastAPI Backend
- │
- ▼
-XGBoost
- │
- ▼
-SHAP
- │
- ▼
-Recommendation Engine
- │
- ▼
-Prediction JSON
- │
- ▼
-ChurnIQ UI
-```
-
-The frontend uses the production API URL through:
-
-```text
-NEXT_PUBLIC_API_URL
-```
-
-rather than hardcoding a local `localhost` API address.
-
----
-
-# 🧰 Tech Stack
-
-| Category         | Technology                                  |
-| ---------------- | ------------------------------------------- |
-| Programming      | Python, JavaScript                          |
-| Machine Learning | XGBoost, Random Forest, Logistic Regression |
-| Data Processing  | pandas, NumPy                               |
-| ML Pipeline      | scikit-learn, imbalanced-learn              |
-| Imbalanced Data  | SMOTE                                       |
-| Explainability   | SHAP                                        |
-| Backend          | FastAPI                                     |
-| API              | REST                                        |
-| Frontend         | Next.js, React                              |
-| Styling          | CSS                                         |
-| Serialization    | joblib                                      |
-| Containerization | Docker                                      |
-| Version Control  | Git, GitHub                                 |
-| Deployment       | Render                                      |
-
-The original repository already contains the underlying Python ML stack, SHAP, Streamlit application, and persisted-model workflow; the project has since been extended into the separate FastAPI + Next.js architecture documented above.
-
----
-
-# 📁 Project Structure
+## Project Structure
 
 ```text
 Customer-Churn-analysis/
-│
+├── .github/workflows/
+│   ├── backend-ci.yml                  # Python 3.12 + flake8 CI
+│   ├── frontend-ci.yml                 # Node 20 + Next.js build CI
+│   └── docker-ci.yml                   # Multi-service Docker build checks
 ├── churn-backend/
-│   ├── models/
-│   │   └── trained model artifacts
-│   │
-│   ├── schemas/
-│   │   └── prediction.py
-│   │
+│   ├── data/                           # Telco CSV, behavioral logs & master_training_data.csv
+│   ├── models/                         # model.pkl, scaler.pkl, feature_columns.pkl
+│   ├── schemas/prediction.py           # Pydantic CustomerData request schema
 │   ├── services/
-│   │   ├── prediction_services.py
-│   │   └── recommendation_service.py
-│   │
+│   │   ├── feature_service.py          # Merges Telco + behavioral CSVs
+│   │   ├── prediction_services.py      # Inference + SHAP TreeExplainer formatting
+│   │   └── recommendation_service.py   # Rule-based retention recommendation engine
+│   ├── simulation/customer_behavior.py # 90-day engagement log simulator
 │   ├── src/
-│   │   └── preprocessing.py
-│   │
-│   ├── .dockerignore
+│   │   ├── behavioral_features.py      # 30d / 90d rolling feature aggregations
+│   │   └── preprocessing.py            # Deterministic 38-feature inference pipeline
+│   ├── training/train_churn_model.py   # Model comparison & artifact export
 │   ├── Dockerfile
-│   ├── main.py
+│   ├── main.py                         # FastAPI server (/, /health, /predict)
 │   ├── requirements.txt
-│   └── test_preprocessing.py
-│
+│   └── vercel.json                     # @vercel/python serverless routing
 ├── churn-frontend/
-│   ├── src/
-│   │   └── app/
-│   │       ├── page.jsx
-│   │       ├── layout.jsx
-│   │       └── globals.css
-│   │
-│   ├── .dockerignore
+│   ├── src/app/
+│   │   ├── globals.css                 # Design tokens & responsive styles
+│   │   ├── layout.jsx                  # next/font/google + Vercel Analytics
+│   │   └── page.jsx                    # Interactive dashboard & workspace
+│   ├── index/                          # Legacy static HTML/CSS/JS prototype
+│   ├── .env.example
 │   ├── Dockerfile
-│   ├── package.json
-│   └── package-lock.json
-│
-├── data/
-├── notebooks/
-├── apps/
-├── src/
+│   ├── next.config.js
+│   └── package.json
+├── docs/                               # Production engineering & product documentation
+├── apps/app.py                         # Legacy Streamlit prototype
+├── notebooks/                          # EDA.ipynb & model.ipynb
+├── .env.example
 ├── LICENSE
 └── README.md
 ```
 
 ---
 
-# 🚀 Running Locally
+## Tech Stack Summary
 
-## Backend
-
-```bash
-cd churn-backend
-
-python -m venv .venv
-```
-
-Activate the virtual environment.
-
-### Windows
-
-```bash
-.venv\Scripts\activate
-```
-
-Install dependencies:
-
-```bash
-pip install -r requirements.txt
-```
-
-Run FastAPI:
-
-```bash
-uvicorn main:app --reload
-```
-
-API:
-
-```text
-http://localhost:8000
-```
-
-Swagger:
-
-```text
-http://localhost:8000/docs
-```
+- **Frontend:** Next.js 16.3, React 19, Vanilla CSS, `next/font/google`, `@vercel/analytics`
+- **Backend API:** Python 3.12, FastAPI, Pydantic, Uvicorn
+- **Machine Learning & XAI:** `scikit-learn` (`RandomForestClassifier`, `StandardScaler`), `imbalanced-learn` (`SMOTE`), `SHAP` (`TreeExplainer`), `pandas`, `NumPy`, `joblib`, `XGBoost`
+- **DevOps & Hosting:** Vercel (Frontend + `@vercel/python` Backend), Docker, GitHub Actions
 
 ---
 
-## Frontend
+## Running Locally
 
+### 1. Environment Setup
+Copy `.env.example` values into `churn-frontend/.env.local`:
+```env
+NEXT_PUBLIC_API_URL=http://localhost:8000
+```
+
+### 2. Backend (`churn-backend`)
+```bash
+cd churn-backend
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn main:app --reload --port 8000
+```
+- API Root: `http://localhost:8000`
+- Interactive Swagger Docs: `http://localhost:8000/docs`
+
+### 3. Frontend (`churn-frontend`)
 ```bash
 cd churn-frontend
 npm install
 npm run dev
 ```
-
-Frontend:
-
-```text
-http://localhost:3000
-```
-
-For local development, configure:
-
-```env
-NEXT_PUBLIC_API_URL=http://localhost:8000
-```
+- Web App: `http://localhost:3000`
 
 ---
 
-# 🐳 Running with Docker
-
-## Backend
+## Running with Docker
 
 ```bash
+# Backend container
 cd churn-backend
-
 docker build -t churn-backend .
+docker run -d -p 8000:8000 --name churniq-api churn-backend
 
-docker run -d \
-  -p 8000:8000 \
-  --name churn-backend-container \
-  churn-backend
-```
-
-## Frontend
-
-```bash
-cd churn-frontend
-
-docker build -t churn-frontend .
-
-docker run -d \
-  -p 3000:3000 \
-  --name churn-frontend-container \
-  churn-frontend
-```
-
-Then open:
-
-```text
-http://localhost:3000
+# Frontend container
+cd ../churn-frontend
+docker build --build-arg NEXT_PUBLIC_API_URL=http://localhost:8000 -t churn-frontend .
+docker run -d -p 3000:3000 --name churniq-web churn-frontend
 ```
 
 ---
 
-# 🧪 Testing
+## Dataset & License
 
-The final application can be tested using different customer profiles:
-
-| Test Case                   | Variables                                      |
-| --------------------------- | ---------------------------------------------- |
-| High-risk profile           | Short tenure + monthly contract                |
-| Long-term customer          | High tenure + two-year contract                |
-| High-charge customer        | Higher monthly charges                         |
-| Contract comparison         | Monthly vs one-year vs two-year                |
-| Service comparison          | Different InternetService/service combinations |
-| Customer profile comparison | Male/Female + different service configurations |
-
-The important validation is that the frontend sends the changed customer information to the backend and displays the resulting model response, SHAP drivers, and recommendation.
+- **Dataset:** [IBM Telco Customer Churn (Kaggle)](https://www.kaggle.com/datasets/blastchar/telco-customer-churn) (`7,043` customers, `26.54%` baseline churn rate).
+- **License:** MIT — see [LICENSE](./LICENSE).
 
 ---
 
-# 🔑 Key Engineering Decisions
-
-### SMOTE after train/test split
-
-SMOTE is applied only to the training data to avoid synthetic samples leaking into the test set.
-
-### XGBoost over Random Forest
-
-XGBoost achieved the strongest ROC-AUC and churn recall among the evaluated models.
-
-### SHAP instead of a black-box score
-
-The model prediction is accompanied by feature-level explanations so users can understand the reasoning behind individual predictions.
-
-### FastAPI for model serving
-
-The trained model and preprocessing pipeline are separated from the frontend and exposed through a REST API.
-
-### Next.js for the application layer
-
-The frontend consumes backend responses and provides an interactive interface for business-oriented risk assessment.
-
-### Docker for reproducibility
-
-Both services are containerized so their runtime dependencies are isolated and deployment is consistent across environments.
-
-### Environment-based API configuration
-
-The frontend uses `NEXT_PUBLIC_API_URL` so the same code can communicate with the local FastAPI server during development and the deployed backend in production.
-
----
-
-# 📌 What This Project Demonstrates
-
-ChurnIQ demonstrates experience across the complete machine-learning application lifecycle:
-
-```text
-Data
- ↓
-EDA
- ↓
-Preprocessing
- ↓
-Class Imbalance Handling
- ↓
-Model Training
- ↓
-Model Evaluation
- ↓
-Explainable AI
- ↓
-REST API
- ↓
-Frontend Application
- ↓
-Docker
- ↓
-Cloud Deployment
-```
-
-This makes the project more than a standalone ML notebook: it demonstrates how a trained model can be transformed into a usable, explainable, deployable application.
-
----
-
-# 📊 Original Dataset
-
-**IBM Telco Customer Churn Dataset**
-
-* 7,043 customers
-* Telecom customer/service attributes
-* Binary churn target
-
-Dataset source:
-
-https://www.kaggle.com/datasets/blastchar/telco-customer-churn
-
----
-
-# 📄 License
-
-This project is licensed under the MIT License.
-
-See [LICENSE](LICENSE) for details.
-
----
-
-# 👤 Author
+## Author
 
 **Prabhu-Jethi**
-
-GitHub:
-https://github.com/Prabhu-Jethi
-
-LinkedIn:
-https://www.linkedin.com/in/prabhudatta-jethi/
-
----
-
-> **ChurnIQ — Predict the risk. Understand the why. Take action.**
+- GitHub: [github.com/Prabhu-Jethi](https://github.com/Prabhu-Jethi)
+- LinkedIn: [linkedin.com/in/prabhu-jethi](https://linkedin.com/in/prabhu-jethi)
+- Email: `prabhujethi9@gmail.com`

@@ -1,47 +1,31 @@
 # ChurnIQ Frontend
 
-This package contains the **same visual direction as the original `churn_ui` HTML/CSS/JS**, upgraded with a fully interactive product preview and a matching Next.js implementation.
+Next.js 16 (App Router) interactive web interface for **ChurnIQ**, connected directly to the FastAPI Random Forest + SHAP backend.
 
-## Included
+## Features
 
-- `html-css-js/` — standalone HTML/CSS/JS version for Live Server.
-- `nextjs/` — Next.js App Router version using the same design system.
-- Responsive layout.
-- Interactive workflow.
-- Interactive customer risk controls.
-- Low / Medium / High risk states:
-  - Low: green
-  - Medium: amber/yellow
-  - High: red
-- Reset.
-- Run prediction demo.
-- Product preview tabs.
-- SHAP-style dynamic drivers.
-- Retention recommendation modal.
-- Mobile navigation.
-- Toast feedback.
-- Footer with email and author credit.
+- Responsive dark-mode SaaS workspace with `next/font/google` (`DM Sans` + `Manrope`) and `@vercel/analytics`
+- Interactive customer risk controls (`tenure`, `MonthlyCharges`, `Contract`, `InternetService`, `TechSupport`, `OnlineSecurity`, `PaymentMethod`) plus one-click persona presets
+- Semantic color-coded risk states aligned with the FastAPI backend:
+  - **Low (`< 25%`):** Green
+  - **Medium (`25% – 49.9%`):** Amber
+  - **High (`>= 50%`):** Red
+- Real-time SHAP Top-5 attribution visualization (distinguishing risk-increasing vs risk-reducing drivers)
+- Prioritized retention recommendation modal, live `/analytics` contract churn breakdown, inline API error banner with retry, and session prediction history
 
-## Next.js
+## Local Development
 
-From the `nextjs` folder:
+1. Configure `.env.local` (see `.env.example`):
 
-```bash
-npm install
-npm run dev
-```
+   ```env
+   NEXT_PUBLIC_API_URL=http://localhost:8000
+   ```
 
-Open `http://localhost:3000`.
+2. Install dependencies and start the Next.js dev server:
 
-## Important
+   ```bash
+   npm install
+   npm run dev
+   ```
 
-The current probability calculation is a **frontend demo heuristic**. It is intentionally isolated in `scoreCustomer()` in `app/page.jsx`.
-
-When the FastAPI backend is ready, replace that function with a request such as:
-
-```text
-POST /predict
-```
-
-and send the customer features to the real XGBoost model. The frontend UI does not need to be redesigned.
-
+3. Open `http://localhost:3000`.

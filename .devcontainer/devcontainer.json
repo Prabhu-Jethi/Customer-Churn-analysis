@@ -1,33 +1,41 @@
 {
-  "name": "Python 3",
-  // Or use a Dockerfile or Docker Compose file. More info: https://containers.dev/guide/dockerfile
-  "image": "mcr.microsoft.com/devcontainers/python:1-3.11-bookworm",
+  "name": "ChurnIQ Dev Container",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "20"
+    }
+  },
   "customizations": {
     "codespaces": {
       "openFiles": [
         "README.md",
-        "apps/app.py"
+        "churn-backend/main.py",
+        "churn-frontend/src/app/page.jsx"
       ]
     },
     "vscode": {
       "settings": {},
       "extensions": [
         "ms-python.python",
-        "ms-python.vscode-pylance"
+        "ms-python.vscode-pylance",
+        "dbaeumer.vscode-eslint"
       ]
     }
   },
-  "updateContentCommand": "[ -f packages.txt ] && sudo apt update && sudo apt upgrade -y && sudo xargs apt install -y <packages.txt; [ -f requirements.txt ] && pip3 install --user -r requirements.txt; pip3 install --user streamlit; echo '✅ Packages installed and Requirements met'",
-  "postAttachCommand": {
-    "server": "streamlit run apps/app.py --server.enableCORS false --server.enableXsrfProtection false"
-  },
+  "postCreateCommand": "pip install -r churn-backend/requirements.txt && npm --prefix churn-frontend install",
   "portsAttributes": {
-    "8501": {
-      "label": "Application",
+    "3000": {
+      "label": "ChurnIQ Frontend (Next.js)",
       "onAutoForward": "openPreview"
+    },
+    "8000": {
+      "label": "ChurnIQ API (FastAPI)",
+      "onAutoForward": "notify"
     }
   },
   "forwardPorts": [
-    8501
+    3000,
+    8000
   ]
 }
