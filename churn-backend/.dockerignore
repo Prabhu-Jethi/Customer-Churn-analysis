@@ -9,19 +9,18 @@ env/
 
 .git/
 .gitignore
-
 .vscode/
 .idea/
-
 *.ipynb
-
 .env
 .env.*
-
 .pytest_cache/
 .mypy_cache/
 
+data/customer_logs.csv
+tests/
+training/
+simulation/
 node_modules/
-
 Dockerfile
 .dockerignore

@@ -2,7 +2,7 @@ name: Backend CI
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: [ "main", "master", "fixes" ]
     paths:
       - 'churn-backend/**'
   pull_request:
@@ -13,7 +13,7 @@ on:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
-    
+
     defaults:
       run:
         working-directory: ./churn-backend
@@ -31,13 +31,18 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install flake8
+        pip install flake8 pytest uv
         if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+
+    - name: Verify cross-platform uv resolution
+      run: |
+        uv pip compile --universal requirements.txt --python-version 3.12 -o /dev/null
 
     - name: Lint with flake8
       run: |
-        # stop the build if there are Python syntax errors or undefined names
         flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
-        # exit-zero treats all errors as warnings. 
-        flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
+        flake8 . --count --max-complexity=10 --max-line-length=127 --statistics
 
+    - name: Run backend test suite
+      run: |
+        pytest -v
