@@ -2,7 +2,7 @@ name: Backend CI
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: [ "main", "master", "fixes" ]
     paths:
       - 'churn-backend/**'
   pull_request:
@@ -31,8 +31,12 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install flake8 pytest
+        pip install flake8 pytest uv
         if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+
+    - name: Verify cross-platform uv resolution
+      run: |
+        uv pip compile --universal requirements.txt --python-version 3.12 -o /dev/null
 
     - name: Lint with flake8
       run: |
