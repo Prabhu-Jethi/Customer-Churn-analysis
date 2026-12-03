@@ -109,8 +109,9 @@ Customer-Churn-analysis/
 │   └── vercel.json                     # @vercel/python serverless routing
 ├── churn-frontend/
 │   ├── src/app/
+│   │   ├── fonts/                      # Self-hosted DM Sans & Manrope variable .woff2 fonts
 │   │   ├── globals.css                 # Design tokens & responsive styles
-│   │   ├── layout.jsx                  # next/font/google + Vercel Analytics
+│   │   ├── layout.jsx                  # next/font/local + Vercel Analytics
 │   │   └── page.jsx                    # Interactive dashboard & workspace
 │   ├── index/                          # Legacy static HTML/CSS/JS prototype
 │   ├── .env.example
@@ -129,7 +130,7 @@ Customer-Churn-analysis/
 
 ## Tech Stack Summary
 
-- **Frontend:** Next.js 16.3, React 19, Vanilla CSS, `next/font/google`, `@vercel/analytics`
+- **Frontend:** Next.js 16.3, React 19, Vanilla CSS, `next/font/local`, `@vercel/analytics`
 - **Backend API:** Python 3.12, FastAPI, Pydantic, Uvicorn
 - **Machine Learning & XAI:** `scikit-learn` (`RandomForestClassifier`, `StandardScaler`), `imbalanced-learn` (`SMOTE`), `SHAP` (`TreeExplainer`), `pandas`, `NumPy`, `joblib`, `XGBoost`
 - **DevOps & Hosting:** Vercel (Frontend + `@vercel/python` Backend), Docker, GitHub Actions
