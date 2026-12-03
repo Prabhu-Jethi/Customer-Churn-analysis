@@ -4,7 +4,7 @@ Next.js 16 (App Router) interactive web interface for **ChurnIQ**, connected dir
 
 ## Features
 
-- Responsive dark-mode SaaS workspace with `next/font/google` (`DM Sans` + `Manrope`) and `@vercel/analytics`
+- Responsive dark-mode SaaS workspace with `next/font/local` (`DM Sans` + `Manrope` `.woff2`) and `@vercel/analytics`
 - Interactive customer risk controls (`tenure`, `MonthlyCharges`, `Contract`, `InternetService`, `TechSupport`, `OnlineSecurity`, `PaymentMethod`) plus one-click persona presets
 - Semantic color-coded risk states aligned with the FastAPI backend:
   - **Low (`< 25%`):** Green
