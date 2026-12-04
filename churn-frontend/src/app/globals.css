@@ -165,3 +165,41 @@ footer{border-top:1px solid var(--line);max-width:1120px;margin:auto;padding:35p
   .card-two{top:150px;left:-2px}
   .card-three{right:-2px;bottom:22px}
 }
+
+/* ---------- V2 Customer Loader, Behavioral Signals, Simulator, Analytics & Batch ---------- */
+.customer-loader{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.customer-loader select{background:#121a15;color:#e5ece8;border:1px solid #1f2b24;border-radius:8px;padding:7px 10px;font-size:11px;max-width:250px}
+.behavior-bar{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-top:10px;border-top:1px solid var(--line)}
+.behavior-toggle{border:1px solid var(--line);background:#101914;color:#b8c4bd;border-radius:8px;padding:6px 10px;font-size:11px;cursor:pointer}
+.behavior-toggle.active{border-color:rgba(22,229,109,.45);color:var(--green);background:#092b1b}
+.controls-behavior{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding-top:8px}
+.sim-panel{margin-top:12px;background:#0d1410;border:1px solid var(--line);border-radius:13px;padding:18px}
+.sim-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.sim-head span{color:#7d8982;font-size:11px}
+.sim-controls{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end}
+.sim-toggles{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px}
+.sim-chip{border:1px solid var(--line);background:#111a15;color:#9da8a1;border-radius:20px;padding:6px 11px;font-size:11px;cursor:pointer}
+.sim-chip.selected{border-color:rgba(22,229,109,.48);background:#0a2a19;color:#6fe99a}
+.sim-results{margin-top:14px;display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding-top:14px;border-top:1px solid var(--line)}
+.sim-stat{background:#0a100c;border:1px solid var(--line);border-radius:10px;padding:12px}
+.sim-stat small{display:block;color:#738079;font-size:10px}
+.sim-stat strong{display:block;font:700 17px var(--font-manrope);margin-top:5px}
+.analytics-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px}
+.analytics-card{background:#0a100c;border:1px solid var(--line);border-radius:12px;padding:16px}
+.analytics-card h5{margin:0 0 12px;font:600 13px var(--font-manrope);color:#e4ece7}
+.roi-box{margin-top:16px;background:#0a100c;border:1px solid var(--line);border-radius:12px;padding:16px}
+.roi-sliders{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:10px}
+.roi-summary{margin-top:12px;display:flex;flex-wrap:wrap;gap:16px;font-size:12px;color:#b7c3bc}
+.roi-summary b{color:var(--green)}
+.batch-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px}
+.batch-file{font-size:11px;color:#9aa59f}
+.batch-kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-top:16px}
+.batch-table-wrap{margin-top:16px;overflow-x:auto;border:1px solid var(--line);border-radius:11px}
+.batch-table{width:100%;border-collapse:collapse;font-size:11px;text-align:left}
+.batch-table th{background:#0a110d;color:#87938c;padding:10px 12px;border-bottom:1px solid var(--line)}
+.batch-table td{padding:9px 12px;border-bottom:1px solid var(--line);color:#dce4df}
+.history-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.clear-btn{border:1px solid var(--line);background:#101a15;color:#9da8a1;border-radius:8px;padding:6px 10px;font-size:11px;cursor:pointer}
+.clear-btn:hover{color:#fff;border-color:rgba(255,255,255,.25)}
+@media(max-width:900px){.controls-behavior,.analytics-grid,.roi-sliders,.sim-controls{grid-template-columns:1fr}.sim-results,.batch-kpis{grid-template-columns:1fr 1fr}}
+@media(max-width:560px){.sim-results,.batch-kpis{grid-template-columns:1fr}}

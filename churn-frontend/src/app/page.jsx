@@ -12,10 +12,37 @@ const workflowData = [
 const DEFAULT_ANALYTICS = {
   total_customers: 7043,
   overall_churn_rate: 26.5,
+  monthly_revenue_at_risk: 139130.85,
+  annual_revenue_at_risk: 1669570.2,
   contracts: [
     { contract: "Month-to-month", churn_rate: 42.7 },
     { contract: "One year", churn_rate: 11.3 },
     { contract: "Two year", churn_rate: 2.8 },
+  ],
+  tenure_cohorts: [
+    { cohort: "0-12m", churn_rate: 47.4 },
+    { cohort: "13-24m", churn_rate: 28.7 },
+    { cohort: "25-48m", churn_rate: 20.4 },
+    { cohort: "49+m", churn_rate: 9.5 },
+  ],
+  internet_services: [
+    { service: "Fiber optic", churn_rate: 41.9 },
+    { service: "DSL", churn_rate: 19.0 },
+    { service: "No", churn_rate: 7.4 },
+  ],
+  payment_methods: [
+    { method: "Electronic check", churn_rate: 45.3 },
+    { method: "Mailed check", churn_rate: 19.1 },
+    { method: "Bank transfer (automatic)", churn_rate: 16.7 },
+    { method: "Credit card (automatic)", churn_rate: 15.2 },
+  ],
+  top_model_drivers: [
+    { feature: "Usage trend (30d vs 90d)", importance_pct: 14.7 },
+    { feature: "Login trend (30d vs 90d)", importance_pct: 14.6 },
+    { feature: "Month-to-month contract", importance_pct: 8.0 },
+    { feature: "Avg daily logins (30d)", importance_pct: 7.6 },
+    { feature: "Electronic check payment", importance_pct: 4.9 },
+    { feature: "Avg feature usage (30d)", importance_pct: 4.8 },
   ],
 };
 
@@ -60,15 +87,21 @@ const defaults = {
   techSupport: "No",
   onlineSecurity: "No",
   paymentMethod: "Electronic check",
+  usageChangePct: -5,
+  avgLogins: 10,
+  supportTickets: 1,
 };
 
 const TABS = [
   ["overview", "Overview"],
   ["predict", "Predict churn"],
+  ["batch", "Batch CSV"],
   ["analytics", "Analytics"],
   ["explain", "Explainability"],
   ["history", "History"],
 ];
+
+const HISTORY_STORAGE_KEY = "churniq_history_v2";
 
 function scoreCustomer(tenure, charges, contract, internetService, techSupport, onlineSecurity) {
   let risk = 0.08;
@@ -112,6 +145,60 @@ function formatContractLabel(contract) {
   return contract === "monthly" ? "Month-to-month" : contract === "one" ? "One year" : "Two year";
 }
 
+function parseContractKey(contractStr) {
+  if (contractStr === "One year") return "one";
+  if (contractStr === "Two year") return "two";
+  return "monthly";
+}
+
+function parseCsvRows(text) {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return [];
+  const headers = lines[0].split(",").map((h) => h.trim());
+  const rows = [];
+  for (let i = 1; i < lines.length && rows.length < 200; i += 1) {
+    const values = lines[i].split(",").map((v) => v.trim());
+    if (values.length !== headers.length) continue;
+    const raw = Object.fromEntries(headers.map((h, idx) => [h, values[idx]]));
+    const tenure = Math.max(0, Number(raw.tenure) || 0);
+    const monthly = Math.max(0, Number(raw.MonthlyCharges) || 65);
+    const total = Number(raw.TotalCharges) || tenure * monthly;
+    rows.push({
+      customerID: raw.customerID || `CSV_${i}`,
+      gender: raw.gender === "Female" ? "Female" : "Male",
+      SeniorCitizen: Number(raw.SeniorCitizen) === 1 ? 1 : 0,
+      Partner: raw.Partner === "Yes" ? "Yes" : "No",
+      Dependents: raw.Dependents === "Yes" ? "Yes" : "No",
+      tenure,
+      PhoneService: raw.PhoneService === "No" ? "No" : "Yes",
+      MultipleLines: ["No", "No phone service", "Yes"].includes(raw.MultipleLines) ? raw.MultipleLines : "No",
+      OnlineSecurity: ["No", "No internet service", "Yes"].includes(raw.OnlineSecurity) ? raw.OnlineSecurity : "No",
+      OnlineBackup: ["No", "No internet service", "Yes"].includes(raw.OnlineBackup) ? raw.OnlineBackup : "No",
+      DeviceProtection: ["No", "No internet service", "Yes"].includes(raw.DeviceProtection) ? raw.DeviceProtection : "No",
+      TechSupport: ["No", "No internet service", "Yes"].includes(raw.TechSupport) ? raw.TechSupport : "No",
+      StreamingTV: ["No", "No internet service", "Yes"].includes(raw.StreamingTV) ? raw.StreamingTV : "No",
+      StreamingMovies: ["No", "No internet service", "Yes"].includes(raw.StreamingMovies) ? raw.StreamingMovies : "No",
+      PaperlessBilling: raw.PaperlessBilling === "No" ? "No" : "Yes",
+      MonthlyCharges: monthly,
+      TotalCharges: total,
+      Contract: ["Month-to-month", "One year", "Two year"].includes(raw.Contract) ? raw.Contract : "Month-to-month",
+      PaymentMethod: [
+        "Electronic check",
+        "Mailed check",
+        "Bank transfer (automatic)",
+        "Credit card (automatic)",
+      ].includes(raw.PaymentMethod)
+        ? raw.PaymentMethod
+        : "Electronic check",
+      InternetService: ["Fiber optic", "DSL", "No"].includes(raw.InternetService) ? raw.InternetService : "Fiber optic",
+    });
+  }
+  return rows;
+}
+
 export default function Home() {
   const [workflowStep, setWorkflowStep] = useState(0);
   const [appTab, setAppTab] = useState("overview");
@@ -123,6 +210,15 @@ export default function Home() {
   const [onlineSecurity, setOnlineSecurity] = useState(defaults.onlineSecurity);
   const [paymentMethod, setPaymentMethod] = useState(defaults.paymentMethod);
 
+  const [customBehavior, setCustomBehavior] = useState(false);
+  const [usageChangePct, setUsageChangePct] = useState(defaults.usageChangePct);
+  const [avgLogins, setAvgLogins] = useState(defaults.avgLogins);
+  const [supportTickets, setSupportTickets] = useState(defaults.supportTickets);
+
+  const [sampleCustomers, setSampleCustomers] = useState([]);
+  const [selectedCustomerId, setSelectedCustomerId] = useState("CUSTOM");
+  const [loadedDemographics, setLoadedDemographics] = useState(null);
+
   const [toast, setToast] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -132,7 +228,34 @@ export default function Home() {
   const [predictionHistory, setPredictionHistory] = useState([]);
   const [analyticsData, setAnalyticsData] = useState(DEFAULT_ANALYTICS);
 
+  // What-If Simulator state
+  const [simContract, setSimContract] = useState("One year");
+  const [simTechSupport, setSimTechSupport] = useState(true);
+  const [simOnlineSecurity, setSimOnlineSecurity] = useState(false);
+  const [simAutoPay, setSimAutoPay] = useState(true);
+  const [simDiscountPct, setSimDiscountPct] = useState(10);
+  const [simResult, setSimResult] = useState(null);
+  const [isSimulating, setIsSimulating] = useState(false);
+
+  // ROI Cost-Benefit Calculator state
+  const [offerCost, setOfferCost] = useState(35);
+  const [customerLtv, setCustomerLtv] = useState(900);
+
+  // Batch scoring state
+  const [batchResult, setBatchResult] = useState(null);
+  const [isBatchRunning, setIsBatchRunning] = useState(false);
+
   useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(HISTORY_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) setPredictionHistory(parsed);
+      }
+    } catch {
+      // Ignore storage read errors in restricted browsers.
+    }
+
     const API_URL = process.env.NEXT_PUBLIC_API_URL;
     if (!API_URL) return;
 
@@ -141,16 +264,32 @@ export default function Home() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (active && data?.contracts?.length) {
-          setAnalyticsData(data);
+          setAnalyticsData({ ...DEFAULT_ANALYTICS, ...data });
         }
       })
-      .catch(() => {
-        // Retain verified static Telco dataset defaults if backend is warming or offline.
-      });
+      .catch(() => {});
+
+    fetch(`${API_URL}/customers?limit=15`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && Array.isArray(data?.customers)) {
+          setSampleCustomers(data.customers);
+        }
+      })
+      .catch(() => {});
+
     return () => {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(predictionHistory));
+    } catch {
+      // Ignore storage write errors.
+    }
+  }, [predictionHistory]);
 
   const prediction = useMemo(() => {
     const risk = scoreCustomer(tenure, charges, contract, internetService, techSupport, onlineSecurity);
@@ -186,10 +325,12 @@ export default function Home() {
         text: prediction.recommendation[1],
       };
 
+  const activeCustomerId = selectedCustomerId !== "CUSTOM" ? selectedCustomerId : "CUSTOM_PROFILE";
+
   function notify(message) {
     setToast(message);
     window.clearTimeout(window.__churnToast);
-    window.__churnToast = window.setTimeout(() => setToast(""), 2400);
+    window.__churnToast = window.setTimeout(() => setToast(""), 2600);
   }
 
   function scrollTo(id) {
@@ -197,37 +338,62 @@ export default function Home() {
     setMenuOpen(false);
   }
 
-  function clearStalePrediction() {
+  function clearStalePrediction(resetCustomer = true) {
     setApiPrediction(null);
+    setSimResult(null);
     setPredictionError(null);
+    if (resetCustomer) {
+      setSelectedCustomerId("CUSTOM");
+      setLoadedDemographics(null);
+    }
   }
 
-  function buildCustomerPayload() {
-    const hasInternet = internetService !== "No";
-    return {
-      gender: "Male",
-      SeniorCitizen: 0,
-      Partner: "Yes",
-      Dependents: "No",
-      tenure: Number(tenure),
-      PhoneService: "Yes",
-      MultipleLines: "No",
-      OnlineSecurity: hasInternet ? onlineSecurity : "No internet service",
-      OnlineBackup: hasInternet ? "No" : "No internet service",
-      DeviceProtection: hasInternet ? "No" : "No internet service",
-      TechSupport: hasInternet ? techSupport : "No internet service",
-      StreamingTV: hasInternet ? "No" : "No internet service",
-      StreamingMovies: hasInternet ? "No" : "No internet service",
-      PaperlessBilling: "Yes",
-      MonthlyCharges: Number(charges),
-      TotalCharges: Number(tenure) * Number(charges),
-      Contract: formatContractLabel(contract),
-      PaymentMethod: paymentMethod,
-      InternetService: internetService,
+  function buildCustomerPayload(overrides = {}) {
+    const nextTenure = overrides.tenure ?? Number(tenure);
+    const nextCharges = overrides.charges ?? Number(charges);
+    const nextContract = overrides.contract ?? contract;
+    const nextInternet = overrides.internetService ?? internetService;
+    const nextTech = overrides.techSupport ?? techSupport;
+    const nextSec = overrides.onlineSecurity ?? onlineSecurity;
+    const nextPay = overrides.paymentMethod ?? paymentMethod;
+    const nextCustId = overrides.customerID !== undefined ? overrides.customerID : selectedCustomerId;
+    const nextDemographics = overrides.demographics !== undefined ? overrides.demographics : loadedDemographics;
+
+    const hasInternet = nextInternet !== "No";
+    const base = {
+      gender: nextDemographics?.gender || "Male",
+      SeniorCitizen: nextDemographics?.SeniorCitizen ?? 0,
+      Partner: nextDemographics?.Partner || "Yes",
+      Dependents: nextDemographics?.Dependents || "No",
+      tenure: nextTenure,
+      PhoneService: nextDemographics?.PhoneService || "Yes",
+      MultipleLines: nextDemographics?.MultipleLines || "No",
+      OnlineSecurity: hasInternet ? nextSec : "No internet service",
+      OnlineBackup: hasInternet ? (nextDemographics?.OnlineBackup || "No") : "No internet service",
+      DeviceProtection: hasInternet ? (nextDemographics?.DeviceProtection || "No") : "No internet service",
+      TechSupport: hasInternet ? nextTech : "No internet service",
+      StreamingTV: hasInternet ? (nextDemographics?.StreamingTV || "No") : "No internet service",
+      StreamingMovies: hasInternet ? (nextDemographics?.StreamingMovies || "No") : "No internet service",
+      PaperlessBilling: nextDemographics?.PaperlessBilling || "Yes",
+      MonthlyCharges: nextCharges,
+      TotalCharges: nextDemographics?.TotalCharges ?? nextTenure * nextCharges,
+      Contract: formatContractLabel(nextContract),
+      PaymentMethod: nextPay,
+      InternetService: nextInternet,
     };
+
+    if (nextCustId && nextCustId !== "CUSTOM") {
+      base.customerID = nextCustId;
+    }
+    if (customBehavior && !overrides.ignoreCustomBehavior) {
+      base.usage_change_30d = Number(usageChangePct) / 100;
+      base.avg_login_count_30 = Number(avgLogins);
+      base.support_tickets_count_30 = Number(supportTickets);
+    }
+    return base;
   }
 
-  async function runPrediction() {
+  async function runPrediction(payloadOverride = null, labelForHistory = null) {
     const API_URL = process.env.NEXT_PUBLIC_API_URL;
     if (!API_URL) {
       const msg = "NEXT_PUBLIC_API_URL is not configured.";
@@ -240,7 +406,7 @@ export default function Home() {
     setPredictionError(null);
 
     try {
-      const customerData = buildCustomerPayload();
+      const customerData = payloadOverride || buildCustomerPayload();
       const response = await fetch(`${API_URL}/predict`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -254,16 +420,19 @@ export default function Home() {
 
       const result = JSON.parse(rawResponse);
       setApiPrediction(result);
+      setSimResult(null);
 
       setPredictionHistory((prev) => [
         {
-          id: `CUST_${10294 + prev.length}`,
-          summary: `${tenure} mo · ${formatContractLabel(contract)} · $${charges}`,
+          id: customerData.customerID || `CUST_${10294 + prev.length}`,
+          summary:
+            labelForHistory ||
+            `${customerData.tenure} mo · ${customerData.Contract} · $${Math.round(customerData.MonthlyCharges)}`,
           pct: Number(result.churn_percentage).toFixed(1),
           riskLevel: result.risk_level,
           time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         },
-        ...prev.slice(0, 7),
+        ...prev.slice(0, 14),
       ]);
 
       notify("Live Random Forest prediction updated.");
@@ -276,7 +445,113 @@ export default function Home() {
     }
   }
 
+  async function runSimulation() {
+    const API_URL = process.env.NEXT_PUBLIC_API_URL;
+    if (!API_URL) return;
+
+    setIsSimulating(true);
+    setPredictionError(null);
+    try {
+      const customerData = buildCustomerPayload();
+      const interventions = {
+        Contract: simContract === "KEEP" ? null : simContract,
+        TechSupport: simTechSupport && internetService !== "No" ? "Yes" : null,
+        OnlineSecurity: simOnlineSecurity && internetService !== "No" ? "Yes" : null,
+        PaymentMethod: simAutoPay ? "Bank transfer (automatic)" : null,
+        discount_pct: Number(simDiscountPct),
+      };
+
+      const response = await fetch(`${API_URL}/simulate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customer: customerData, interventions }),
+      });
+      const raw = await response.text();
+      if (!response.ok) throw new Error(`Simulation failed (${response.status}): ${raw}`);
+
+      const data = JSON.parse(raw);
+      setSimResult(data);
+      notify(`Offer simulated: ${data.risk_delta_pct >= 0 ? "+" : ""}${data.risk_delta_pct} risk pts`);
+    } catch (error) {
+      setPredictionError(error.message);
+      notify(error.message);
+    } finally {
+      setIsSimulating(false);
+    }
+  }
+
+  async function runBatchScoring(customersList) {
+    const API_URL = process.env.NEXT_PUBLIC_API_URL;
+    if (!API_URL || !customersList.length) return;
+
+    setIsBatchRunning(true);
+    setPredictionError(null);
+    try {
+      const response = await fetch(`${API_URL}/predict/batch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customers: customersList.slice(0, 200) }),
+      });
+      const raw = await response.text();
+      if (!response.ok) throw new Error(`Batch scoring failed (${response.status}): ${raw}`);
+      const data = JSON.parse(raw);
+      setBatchResult(data);
+      notify(`Scored ${data.total} customers cleanly.`);
+    } catch (error) {
+      setPredictionError(error.message);
+      notify(error.message);
+    } finally {
+      setIsBatchRunning(false);
+    }
+  }
+
+  function handleCsvUpload(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const parsed = parseCsvRows(String(reader.result || ""));
+      if (!parsed.length) {
+        notify("Could not parse valid customer rows from CSV.");
+        return;
+      }
+      runBatchScoring(parsed);
+    };
+    reader.readAsText(file);
+  }
+
+  function downloadBatchCsv() {
+    if (!batchResult?.results?.length) return;
+    const headers = [
+      "customerID",
+      "tenure",
+      "Contract",
+      "MonthlyCharges",
+      "churn_percentage",
+      "risk_level",
+      "annual_revenue_at_risk",
+      "top_action",
+    ];
+    const csvLines = [
+      headers.join(","),
+      ...batchResult.results.map((row) =>
+        headers
+          .map((h) => `"${String(row[h] ?? "").replace(/"/g, '""')}"`)
+          .join(",")
+      ),
+    ];
+    const blob = new Blob([csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "churniq-scored-cohort.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   function applyPreset(preset) {
+    setSelectedCustomerId("CUSTOM");
+    setLoadedDemographics(null);
     setTenure(preset.tenure);
     setCharges(preset.charges);
     setContract(preset.contract);
@@ -284,8 +559,60 @@ export default function Home() {
     setTechSupport(preset.techSupport);
     setOnlineSecurity(preset.onlineSecurity);
     setPaymentMethod(preset.paymentMethod);
-    clearStalePrediction();
-    notify(`Preset applied: ${preset.label}`);
+    setCustomBehavior(false);
+    clearStalePrediction(false);
+
+    const payload = buildCustomerPayload({
+      tenure: preset.tenure,
+      charges: preset.charges,
+      contract: preset.contract,
+      internetService: preset.internetService,
+      techSupport: preset.techSupport,
+      onlineSecurity: preset.onlineSecurity,
+      paymentMethod: preset.paymentMethod,
+      customerID: "CUSTOM",
+      demographics: null,
+      ignoreCustomBehavior: true,
+    });
+    runPrediction(payload, `${preset.tenure} mo · ${formatContractLabel(preset.contract)} · $${preset.charges}`);
+  }
+
+  function handleSelectRealCustomer(customerId) {
+    if (customerId === "CUSTOM") {
+      clearStalePrediction(true);
+      return;
+    }
+    const found = sampleCustomers.find((c) => c.customerID === customerId);
+    if (!found) return;
+
+    const cKey = parseContractKey(found.Contract);
+    setSelectedCustomerId(found.customerID);
+    setLoadedDemographics(found);
+    setTenure(Number(found.tenure));
+    setCharges(Math.round(Number(found.MonthlyCharges)));
+    setContract(cKey);
+    setInternetService(found.InternetService);
+    setTechSupport(found.TechSupport);
+    setOnlineSecurity(found.OnlineSecurity);
+    setPaymentMethod(found.PaymentMethod);
+    setUsageChangePct(Math.round(Number(found.usage_change_30d || 0) * 100));
+    setAvgLogins(Math.round(Number(found.avg_login_count_30 || 10)));
+    setSupportTickets(Number(found.support_tickets_count_30 || 0));
+    setCustomBehavior(false);
+
+    const payload = buildCustomerPayload({
+      tenure: Number(found.tenure),
+      charges: Number(found.MonthlyCharges),
+      contract: cKey,
+      internetService: found.InternetService,
+      techSupport: found.TechSupport,
+      onlineSecurity: found.OnlineSecurity,
+      paymentMethod: found.PaymentMethod,
+      customerID: found.customerID,
+      demographics: found,
+      ignoreCustomBehavior: true,
+    });
+    runPrediction(payload, `${found.tenure} mo · ${found.Contract} · $${Math.round(found.MonthlyCharges)}`);
   }
 
   function resetPrediction() {
@@ -296,7 +623,11 @@ export default function Home() {
     setTechSupport(defaults.techSupport);
     setOnlineSecurity(defaults.onlineSecurity);
     setPaymentMethod(defaults.paymentMethod);
-    clearStalePrediction();
+    setUsageChangePct(defaults.usageChangePct);
+    setAvgLogins(defaults.avgLogins);
+    setSupportTickets(defaults.supportTickets);
+    setCustomBehavior(false);
+    clearStalePrediction(true);
     setAppTab("overview");
     notify("Customer prediction reset.");
   }
@@ -320,12 +651,28 @@ export default function Home() {
 
   const contractName = contract === "monthly" ? "Monthly" : contract === "one" ? "1 year" : "2 year";
   const hasInternet = internetService !== "No";
+  const breakEvenProbPct = Math.min(100, (offerCost / Math.max(1, customerLtv)) * 100);
+  const recommendedCutoff = breakEvenProbPct < 25 ? "0.25 (High-Recall Screening)" : "0.50 (High-Precision Targeting)";
 
   function renderControls() {
     return (
       <>
         <div className="preset-row">
-          <span className="preset-label">Quick test personas:</span>
+          <div className="customer-loader">
+            <span className="preset-label">Telco cohort:</span>
+            <select
+              aria-label="Load real Telco customer"
+              value={selectedCustomerId}
+              onChange={(e) => handleSelectRealCustomer(e.target.value)}
+            >
+              <option value="CUSTOM">Custom interactive profile</option>
+              {sampleCustomers.map((c) => (
+                <option key={c.customerID} value={c.customerID}>
+                  {c.customerID} ({c.Contract}, {c.tenure}m, ${Math.round(c.MonthlyCharges)})
+                </option>
+              ))}
+            </select>
+          </div>
           <div className="preset-actions">
             {PERSONA_PRESETS.map((preset) => (
               <button
@@ -387,7 +734,7 @@ export default function Home() {
           </div>
           <button
             className="predict-btn"
-            onClick={runPrediction}
+            onClick={() => runPrediction()}
             disabled={isPredicting}
           >
             {isPredicting ? "Predicting..." : "Run prediction →"}
@@ -461,8 +808,166 @@ export default function Home() {
               </select>
             </div>
           </div>
+
+          <div className="behavior-bar">
+            <span className="preset-label">
+              30-day behavioral signals ({customBehavior ? "custom telemetry overrides active" : "auto-estimated from cohort"})
+            </span>
+            <button
+              type="button"
+              className={`behavior-toggle ${customBehavior ? "active" : ""}`}
+              onClick={() => {
+                setCustomBehavior((prev) => !prev);
+                clearStalePrediction(false);
+              }}
+            >
+              {customBehavior ? "Using Custom Telemetry ✓" : "Edit Behavioral Signals"}
+            </button>
+
+            {customBehavior && (
+              <div className="controls-behavior">
+                <div className="control">
+                  <label>
+                    Usage trend (30d) <output>{usageChangePct > 0 ? `+${usageChangePct}` : usageChangePct}%</output>
+                  </label>
+                  <input
+                    type="range"
+                    min="-35"
+                    max="10"
+                    value={usageChangePct}
+                    onChange={(e) => {
+                      setUsageChangePct(Number(e.target.value));
+                      clearStalePrediction(false);
+                    }}
+                  />
+                </div>
+                <div className="control">
+                  <label>
+                    Avg daily logins <output>{avgLogins}</output>/day
+                  </label>
+                  <input
+                    type="range"
+                    min="1"
+                    max="25"
+                    value={avgLogins}
+                    onChange={(e) => {
+                      setAvgLogins(Number(e.target.value));
+                      clearStalePrediction(false);
+                    }}
+                  />
+                </div>
+                <div className="control">
+                  <label>
+                    Support tickets (30d) <output>{supportTickets}</output>
+                  </label>
+                  <input
+                    type="range"
+                    min="0"
+                    max="8"
+                    value={supportTickets}
+                    onChange={(e) => {
+                      setSupportTickets(Number(e.target.value));
+                      clearStalePrediction(false);
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </>
+    );
+  }
+
+  function renderSimulatorPanel() {
+    return (
+      <div className="sim-panel">
+        <div className="sim-head">
+          <div>
+            <span className="pill">What-If Retention Simulator</span>
+          </div>
+          <span>Test concrete retention offers &amp; measure annualized revenue saved</span>
+        </div>
+
+        <div className="sim-controls">
+          <div className="control">
+            <label>Contract offer</label>
+            <select value={simContract} onChange={(e) => setSimContract(e.target.value)}>
+              <option value="KEEP">Keep current ({formatContractLabel(contract)})</option>
+              <option value="One year">Upgrade to One year</option>
+              <option value="Two year">Upgrade to Two year</option>
+            </select>
+          </div>
+          <div className="control">
+            <label>Loyalty discount</label>
+            <select value={simDiscountPct} onChange={(e) => setSimDiscountPct(Number(e.target.value))}>
+              <option value={0}>No discount (0%)</option>
+              <option value={10}>10% monthly discount</option>
+              <option value={15}>15% monthly discount</option>
+              <option value={20}>20% monthly discount</option>
+            </select>
+          </div>
+          <button
+            type="button"
+            className="predict-btn"
+            onClick={runSimulation}
+            disabled={isSimulating}
+          >
+            {isSimulating ? "Simulating..." : "Simulate offer ROI →"}
+          </button>
+
+          <div className="sim-toggles">
+            <button
+              type="button"
+              className={`sim-chip ${simTechSupport ? "selected" : ""}`}
+              onClick={() => setSimTechSupport((v) => !v)}
+            >
+              {simTechSupport ? "✓ " : "+ "}Bundle Tech Support
+            </button>
+            <button
+              type="button"
+              className={`sim-chip ${simOnlineSecurity ? "selected" : ""}`}
+              onClick={() => setSimOnlineSecurity((v) => !v)}
+            >
+              {simOnlineSecurity ? "✓ " : "+ "}Add Online Security
+            </button>
+            <button
+              type="button"
+              className={`sim-chip ${simAutoPay ? "selected" : ""}`}
+              onClick={() => setSimAutoPay((v) => !v)}
+            >
+              {simAutoPay ? "✓ " : "+ "}Enroll Auto-Pay
+            </button>
+          </div>
+        </div>
+
+        {simResult && (
+          <div className="sim-results">
+            <div className="sim-stat">
+              <small>Baseline risk</small>
+              <strong className={`status-${simResult.baseline.risk_level}`}>
+                {simResult.baseline.churn_percentage.toFixed(1)}%
+              </strong>
+            </div>
+            <div className="sim-stat">
+              <small>Post-offer risk</small>
+              <strong className={`status-${simResult.simulated.risk_level}`}>
+                {simResult.simulated.churn_percentage.toFixed(1)}%
+              </strong>
+            </div>
+            <div className="sim-stat">
+              <small>Risk change</small>
+              <strong className={simResult.risk_delta_pct <= 0 ? "status-low" : "status-high"}>
+                {simResult.risk_delta_pct > 0 ? `+${simResult.risk_delta_pct}` : simResult.risk_delta_pct} pts
+              </strong>
+            </div>
+            <div className="sim-stat">
+              <small>Expected annual saved</small>
+              <strong className="status-low">${simResult.expected_annual_revenue_saved.toLocaleString()}</strong>
+            </div>
+          </div>
+        )}
+      </div>
     );
   }
 
@@ -512,9 +1017,8 @@ export default function Home() {
               <em>Know why.</em>
             </h1>
             <p className="hero-sub">
-              Predict customer churn with machine learning, understand the
-              drivers behind every prediction, and turn risk signals into
-              smarter retention decisions.
+              Predict customer churn with machine learning, explain the drivers
+              behind every account, and simulate retention offers before customers leave.
             </p>
             <div className="hero-actions">
               <button
@@ -566,9 +1070,7 @@ export default function Home() {
               </div>
               <div className="signal-card card-three">
                 <span>Top driver</span>
-                <b>
-                  {apiPrediction?.drivers?.[0]?.feature || "Contract"}
-                </b>
+                <b>{apiPrediction?.drivers?.[0]?.feature || "Contract"}</b>
                 <small>
                   {apiPrediction?.drivers?.[0]?.display_name || formatContractLabel(contract)}
                 </small>
@@ -610,8 +1112,8 @@ export default function Home() {
                 customers leave.
               </h3>
               <p>
-                Generate a probability-based churn score from customer profile
-                and service information.
+                Generate a probability-based churn score from customer profile,
+                service setup, and 30-day behavioral signals.
               </p>
               <div className="mini-chart">
                 {[34, 48, 41, 67, 54, 82, 74, 93].map((h, i) => (
@@ -636,15 +1138,15 @@ export default function Home() {
             </article>
             <article className="feature-card compact-card">
               <span className="icon-bubble">↗</span>
-              <span className="pill">03 · Act</span>
+              <span className="pill">03 · Simulate &amp; Act</span>
               <h3>
                 Turn risk into
                 <br />
-                retention strategy.
+                retention ROI.
               </h3>
               <p>
-                Translate customer risk signals into practical next-step
-                recommendations.
+                Simulate counterfactual offers and translate SHAP signals into
+                revenue-saving interventions.
               </p>
             </article>
             <article className="feature-card metric-card">
@@ -670,8 +1172,8 @@ export default function Home() {
               <em>not just a score.</em>
             </h2>
             <p>
-              The experience connects prediction, explainability and business
-              action into one simple flow.
+              The experience connects prediction, explainability and offer
+              simulation into one simple flow.
             </p>
           </div>
           <div className="pipeline">
@@ -718,8 +1220,8 @@ export default function Home() {
               </h2>
             </div>
             <p>
-              Designed to make complex ML outputs understandable for business
-              users.
+              Load real Telco profiles, adjust 30-day behavioral signals,
+              simulate retention offers, or score batches cleanly.
             </p>
           </div>
 
@@ -749,7 +1251,7 @@ export default function Home() {
                 <div className="app-title">
                   <div>
                     <small>Customer risk profile</small>
-                    <h3>CUST_10294</h3>
+                    <h3>{activeCustomerId}</h3>
                   </div>
                   <button onClick={resetPrediction}>Reset</button>
                 </div>
@@ -803,7 +1305,7 @@ export default function Home() {
                   <div className="error-banner" role="alert">
                     <span>Unable to reach prediction API: {predictionError}</span>
                     <div className="error-actions">
-                      <button type="button" onClick={runPrediction} disabled={isPredicting}>
+                      <button type="button" onClick={() => runPrediction()} disabled={isPredicting}>
                         Retry
                       </button>
                       <button type="button" onClick={() => setPredictionError(null)}>
@@ -850,7 +1352,7 @@ export default function Home() {
                           })
                         ) : (
                           <p className="shap-empty">
-                            Click <strong>Run prediction</strong> to compute live SHAP feature attributions from FastAPI.
+                            Click <strong>Run prediction</strong> or load a real Telco customer above to compute live SHAP attributions.
                           </p>
                         )}
                       </div>
@@ -863,41 +1365,213 @@ export default function Home() {
                         </button>
                       </div>
                     </div>
+                    {renderSimulatorPanel()}
                   </>
                 )}
 
                 {appTab === "predict" && (
                   <>
                     {renderControls()}
-                    <div className="view-card" style={{ marginTop: "12px" }}>
-                      <span className="pill">Prediction workspace</span>
-                      <h4>Live model scoring ready.</h4>
-                      <p>
-                        Adjust tenure, monthly charges, contract, internet service, support, or payment method above,
-                        then click <strong>Run prediction</strong> to score with the FastAPI Random Forest endpoint.
-                      </p>
-                    </div>
+                    {renderSimulatorPanel()}
                   </>
+                )}
+
+                {appTab === "batch" && (
+                  <div className="view-card">
+                    <span className="pill">Batch Cohort Scoring</span>
+                    <h4>Score customer cohorts at once</h4>
+                    <p>
+                      Upload a Telco-formatted CSV (up to 200 customers) or test instantly with 10 real accounts from the dataset.
+                    </p>
+                    <div className="batch-actions">
+                      <button
+                        type="button"
+                        className="predict-btn"
+                        disabled={isBatchRunning || !sampleCustomers.length}
+                        onClick={() => runBatchScoring(sampleCustomers.slice(0, 10))}
+                      >
+                        {isBatchRunning ? "Scoring cohort..." : "Score 10-customer sample →"}
+                      </button>
+                      <label className="batch-file">
+                        Upload CSV:{" "}
+                        <input type="file" accept=".csv" onChange={handleCsvUpload} />
+                      </label>
+                      {batchResult?.results?.length > 0 && (
+                        <button type="button" className="clear-btn" onClick={downloadBatchCsv}>
+                          Download Scored CSV
+                        </button>
+                      )}
+                    </div>
+
+                    {batchResult && (
+                      <>
+                        <div className="batch-kpis">
+                          <div className="sim-stat">
+                            <small>Customers scored</small>
+                            <strong>{batchResult.total}</strong>
+                          </div>
+                          <div className="sim-stat">
+                            <small>High risk</small>
+                            <strong className="status-high">{batchResult.risk_counts.high}</strong>
+                          </div>
+                          <div className="sim-stat">
+                            <small>Medium risk</small>
+                            <strong className="status-medium">{batchResult.risk_counts.medium}</strong>
+                          </div>
+                          <div className="sim-stat">
+                            <small>Low risk</small>
+                            <strong className="status-low">{batchResult.risk_counts.low}</strong>
+                          </div>
+                          <div className="sim-stat">
+                            <small>Annual rev at risk</small>
+                            <strong className="status-high">
+                              ${batchResult.total_annual_revenue_at_risk.toLocaleString()}
+                            </strong>
+                          </div>
+                        </div>
+
+                        <div className="batch-table-wrap">
+                          <table className="batch-table">
+                            <thead>
+                              <tr>
+                                <th>Customer</th>
+                                <th>Contract</th>
+                                <th>Tenure</th>
+                                <th>Churn %</th>
+                                <th>Risk</th>
+                                <th>Rev at Risk</th>
+                                <th>Top Action</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {batchResult.results.slice(0, 15).map((row) => (
+                                <tr key={row.customerID}>
+                                  <td>{row.customerID}</td>
+                                  <td>{row.Contract}</td>
+                                  <td>{row.tenure} mo</td>
+                                  <td>{row.churn_percentage.toFixed(1)}%</td>
+                                  <td className={`status-${row.risk_level}`}>{row.risk_level}</td>
+                                  <td>${row.annual_revenue_at_risk.toLocaleString()}</td>
+                                  <td>{row.top_action}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </>
+                    )}
+                  </div>
                 )}
 
                 {appTab === "analytics" && (
                   <div className="view-card">
-                    <span className="pill">Analytics · Telco Dataset</span>
-                    <h4>Contract churn rate</h4>
-                    <div className="mini-bars">
-                      {analyticsData.contracts.map((row) => (
-                        <div key={row.contract}>
-                          <span>{row.contract}</span>
-                          <i>
-                            <em
-                              style={{
-                                width: `${Math.min(100, Math.max(8, (row.churn_rate / 48) * 100))}%`,
-                              }}
-                            />
-                          </i>
-                          <b>{row.churn_rate.toFixed(1)}%</b>
+                    <span className="pill">Analytics · Telco Dataset ({analyticsData.total_customers.toLocaleString()} customers)</span>
+                    <h4>Cohort risk &amp; global model drivers</h4>
+                    <p>
+                      Baseline dataset churn is <strong>{analyticsData.overall_churn_rate.toFixed(1)}%</strong>, putting{" "}
+                      <strong>${Math.round(analyticsData.monthly_revenue_at_risk).toLocaleString()}/mo</strong> (
+                      <strong>${Math.round(analyticsData.annual_revenue_at_risk).toLocaleString()}/yr</strong>) at risk.
+                    </p>
+
+                    <div className="analytics-grid">
+                      <div className="analytics-card">
+                        <h5>Churn rate by contract</h5>
+                        <div className="mini-bars">
+                          {analyticsData.contracts.map((row) => (
+                            <div key={row.contract}>
+                              <span>{row.contract}</span>
+                              <i>
+                                <em style={{ width: `${Math.min(100, Math.max(8, (row.churn_rate / 50) * 100))}%` }} />
+                              </i>
+                              <b>{row.churn_rate.toFixed(1)}%</b>
+                            </div>
+                          ))}
                         </div>
-                      ))}
+                      </div>
+
+                      <div className="analytics-card">
+                        <h5>Churn rate by tenure band</h5>
+                        <div className="mini-bars">
+                          {analyticsData.tenure_cohorts.map((row) => (
+                            <div key={row.cohort}>
+                              <span>{row.cohort}</span>
+                              <i>
+                                <em style={{ width: `${Math.min(100, Math.max(8, (row.churn_rate / 50) * 100))}%` }} />
+                              </i>
+                              <b>{row.churn_rate.toFixed(1)}%</b>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="analytics-card">
+                        <h5>Churn by internet service</h5>
+                        <div className="mini-bars">
+                          {analyticsData.internet_services.map((row) => (
+                            <div key={row.service}>
+                              <span>{row.service}</span>
+                              <i>
+                                <em style={{ width: `${Math.min(100, Math.max(8, (row.churn_rate / 50) * 100))}%` }} />
+                              </i>
+                              <b>{row.churn_rate.toFixed(1)}%</b>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="analytics-card">
+                        <h5>Global Random Forest drivers</h5>
+                        <div className="mini-bars">
+                          {analyticsData.top_model_drivers.map((row) => (
+                            <div key={row.feature}>
+                              <span>{row.feature}</span>
+                              <i>
+                                <em style={{ width: `${Math.min(100, Math.max(10, row.importance_pct * 5))}%` }} />
+                              </i>
+                              <b>{row.importance_pct.toFixed(1)}%</b>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="roi-box">
+                      <span className="pill">Cost-Benefit Threshold Optimizer</span>
+                      <div className="roi-sliders">
+                        <div className="control">
+                          <label>
+                            Retention offer cost <output>${offerCost}</output>
+                          </label>
+                          <input
+                            type="range"
+                            min="10"
+                            max="150"
+                            value={offerCost}
+                            onChange={(e) => setOfferCost(Number(e.target.value))}
+                          />
+                        </div>
+                        <div className="control">
+                          <label>
+                            Customer annual LTV <output>${customerLtv}</output>
+                          </label>
+                          <input
+                            type="range"
+                            min="300"
+                            max="2400"
+                            step="50"
+                            value={customerLtv}
+                            onChange={(e) => setCustomerLtv(Number(e.target.value))}
+                          />
+                        </div>
+                      </div>
+                      <div className="roi-summary">
+                        <span>
+                          Break-even churn probability: <b>{breakEvenProbPct.toFixed(1)}%</b>
+                        </span>
+                        <span>
+                          Recommended action cutoff: <b>{recommendedCutoff}</b>
+                        </span>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -909,7 +1583,7 @@ export default function Home() {
                     {apiPrediction?.drivers?.length ? (
                       <>
                         <p>
-                          Top 5 TreeExplainer feature contributions computed for this customer profile:
+                          Top 5 TreeExplainer feature contributions computed for {activeCustomerId}:
                         </p>
                         <div className="explain-grid">
                           {apiPrediction.drivers.map((driver, index) => {
@@ -937,8 +1611,24 @@ export default function Home() {
 
                 {appTab === "history" && (
                   <div className="view-card">
-                    <span className="pill">Session history</span>
-                    <h4>Recent live assessments</h4>
+                    <div className="history-head">
+                      <div>
+                        <span className="pill">Persistent Session History</span>
+                        <h4>Recent live assessments</h4>
+                      </div>
+                      {predictionHistory.length > 0 && (
+                        <button
+                          type="button"
+                          className="clear-btn"
+                          onClick={() => {
+                            setPredictionHistory([]);
+                            notify("Session history cleared.");
+                          }}
+                        >
+                          Clear history
+                        </button>
+                      )}
+                    </div>
                     {predictionHistory.length > 0 ? (
                       predictionHistory.map((item, idx) => (
                         <div className="history-row" key={`${item.id}-${idx}`}>
@@ -952,8 +1642,8 @@ export default function Home() {
                       ))
                     ) : (
                       <p>
-                        No live predictions recorded in this session yet. Click <strong>Run prediction</strong> to log
-                        and compare customer assessments.
+                        No live predictions recorded yet. Click <strong>Run prediction</strong> or load a Telco account
+                        to log assessments locally.
                       </p>
                     )}
                   </div>
@@ -1014,7 +1704,7 @@ export default function Home() {
             <br />
             <em>retention intelligence.</em>
           </h2>
-          <p>Explore risk. Understand the why. Take action.</p>
+          <p>Explore risk. Understand the why. Simulate the save.</p>
           <button className="primary-btn" onClick={() => scrollTo("preview")}>
             Explore ChurnIQ →
           </button>
