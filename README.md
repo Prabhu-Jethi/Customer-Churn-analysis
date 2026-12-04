@@ -30,9 +30,9 @@ Production engineering, product, schema, and UX documentation lives in [`docs/`]
 
 Most churn ML projects stop at an offline notebook score. Retention teams need three answers in real time:
 
-1. **Predict:** Which customer is at risk of churning?
-2. **Explain:** Which features drove *this individual customer's* risk score?
-3. **Act:** What concrete retention action should customer success take?
+1. **Predict:** Which customer (or CSV cohort) is at risk of churning?
+2. **Explain:** Which demographic, contract, or 30-day behavioral features drove *this individual customer's* risk score?
+3. **Simulate & Act:** What happens to churn risk and annual revenue saved if we offer a contract upgrade, support bundle, or discount?
 
 ```text
 Customer Profile + Service Data (19 API fields)
@@ -104,7 +104,7 @@ Customer-Churn-analysis/
 │   │   └── preprocessing.py            # Deterministic 38-feature inference pipeline
 │   ├── training/train_churn_model.py   # Model comparison & artifact export
 │   ├── Dockerfile
-│   ├── main.py                         # FastAPI server (/, /health, /predict)
+│   ├── main.py                         # FastAPI server (/, /health, /analytics, /customers, /predict, /simulate, /predict/batch)
 │   ├── requirements.txt
 │   └── vercel.json                     # @vercel/python serverless routing
 ├── churn-frontend/
