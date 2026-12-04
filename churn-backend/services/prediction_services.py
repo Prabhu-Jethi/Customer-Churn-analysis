@@ -2,6 +2,7 @@ import sys
 from pathlib import Path
 
 import joblib
+import pandas as pd
 import shap
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -51,7 +52,6 @@ DISPLAY_NAMES = {
     "days_since_last_activity": "Days since last activity",
 }
 
-# Behavioral cohort anchors derived from master_training_data.csv medians
 _LOW_BEHAVIOR = {
     "avg_login_count_30": 12.3,
     "active_days_30": 30,
@@ -68,17 +68,17 @@ _LOW_BEHAVIOR = {
 }
 
 _MID_BEHAVIOR = {
-    "avg_login_count_30": 10.5,
+    "avg_login_count_30": 10.4,
     "active_days_30": 30,
-    "avg_feature_usage_30": 27.6,
-    "avg_session_minutes_30": 96.0,
+    "avg_feature_usage_30": 27.0,
+    "avg_session_minutes_30": 94.0,
     "support_tickets_count_30": 1,
     "avg_resolution_hours_30": 0.8,
     "avg_login_count_90": 10.8,
     "active_days_90": 90,
-    "avg_feature_usage_90": 28.2,
-    "usage_change_30d": -0.020,
-    "login_change_30d": -0.021,
+    "avg_feature_usage_90": 28.0,
+    "usage_change_30d": -0.032,
+    "login_change_30d": -0.035,
     "days_since_last_activity": 0,
 }
 
@@ -104,6 +104,8 @@ _INTEGER_BEHAVIOR_KEYS = {
     "days_since_last_activity",
 }
 
+_OVERRIDE_KEYS = ("usage_change_30d", "avg_login_count_30", "support_tickets_count_30")
+
 
 def _interpolate_behavior(profile_a: dict, profile_b: dict, t: float) -> dict:
     result = {}
@@ -119,21 +121,52 @@ def estimate_behavioral_features(customer_data: dict) -> dict:
     charges = float(customer_data.get("MonthlyCharges", 65.0))
     contract = customer_data.get("Contract", "Month-to-month")
 
-    risk_signal = {"Month-to-month": 0.42, "One year": 0.20, "Two year": 0.04}.get(contract, 0.25)
-    risk_signal += (1.0 - min(tenure, 60) / 60.0) * 0.34
-    risk_signal += max(0.0, min(1.0, (charges - 35.0) / 85.0)) * 0.14
+    risk_signal = {"Month-to-month": 0.36, "One year": 0.16, "Two year": 0.04}.get(contract, 0.22)
+    risk_signal += (1.0 - min(tenure, 60) / 60.0) * 0.36
+    risk_signal += max(0.0, min(1.0, (charges - 35.0) / 85.0)) * 0.16
 
     if customer_data.get("InternetService") == "Fiber optic":
         risk_signal += 0.05
     if customer_data.get("TechSupport") == "No":
-        risk_signal += 0.03
+        risk_signal += 0.04
     if customer_data.get("OnlineSecurity") == "No":
-        risk_signal += 0.02
+        risk_signal += 0.03
 
     risk_signal = max(0.0, min(1.0, risk_signal))
-    if risk_signal < 0.65:
-        return _interpolate_behavior(_LOW_BEHAVIOR, _MID_BEHAVIOR, risk_signal / 0.65)
-    return _interpolate_behavior(_MID_BEHAVIOR, _HIGH_BEHAVIOR, (risk_signal - 0.65) / 0.35)
+    if risk_signal < 0.72:
+        return _interpolate_behavior(_LOW_BEHAVIOR, _MID_BEHAVIOR, risk_signal / 0.72)
+    return _interpolate_behavior(_MID_BEHAVIOR, _HIGH_BEHAVIOR, (risk_signal - 0.72) / 0.28)
+
+
+def _apply_behavioral_overrides(behavioral_features: dict, customer_data: dict) -> dict:
+    """Apply explicit 30-day behavioral overrides while keeping correlated telemetry coherent."""
+    merged = dict(behavioral_features)
+    usage_override = customer_data.get("usage_change_30d")
+    if usage_override is not None:
+        ratio = float(usage_override)
+        merged["usage_change_30d"] = round(ratio, 4)
+        merged["login_change_30d"] = round(ratio, 4)
+
+    login_override = customer_data.get("avg_login_count_30")
+    if login_override is not None:
+        logins = float(login_override)
+        merged["avg_login_count_30"] = round(logins, 4)
+        denom = max(0.25, 1.0 + float(merged["login_change_30d"]))
+        merged["avg_login_count_90"] = round(logins / denom, 4)
+        merged["avg_feature_usage_30"] = round(logins * 2.55, 4)
+        merged["avg_session_minutes_30"] = round(merged["avg_feature_usage_30"] * 3.5, 4)
+        merged["avg_feature_usage_90"] = round(
+            merged["avg_feature_usage_30"] / max(0.25, 1.0 + float(merged["usage_change_30d"])),
+            4,
+        )
+
+    tickets_override = customer_data.get("support_tickets_count_30")
+    if tickets_override is not None:
+        tickets = int(tickets_override)
+        merged["support_tickets_count_30"] = tickets
+        merged["avg_resolution_hours_30"] = round(tickets * 1.15, 2)
+
+    return merged
 
 
 def format_shap_feature(feature: str, impact: float) -> dict:
@@ -172,19 +205,44 @@ def format_shap_feature(feature: str, impact: float) -> dict:
     }
 
 
-def predict_churn(customer_data: dict):
-    """Run churn probability scoring and top-5 SHAP driver extraction."""
+def get_global_feature_importances(top_n: int = 6) -> list[dict]:
+    """Return top normalized feature importances from the trained Random Forest."""
+    pairs = sorted(
+        zip(feature_columns, model.feature_importances_),
+        key=lambda item: item[1],
+        reverse=True,
+    )[:top_n]
+    return [
+        {
+            "feature": format_shap_feature(name, float(score))["display_name"],
+            "importance_pct": round(float(score) * 100.0, 1),
+        }
+        for name, score in pairs
+    ]
+
+
+def _prepare_customer_features(customer_data: dict) -> dict:
     payload = dict(customer_data)
     customer_id = payload.get("customerID")
-    behavioral_features = get_customer_features(customer_id) if customer_id else None
+    stored = get_customer_features(customer_id) if customer_id else None
 
-    if not behavioral_features:
+    if stored:
+        behavioral_keys = set(_LOW_BEHAVIOR.keys())
+        behavioral_features = {k: stored[k] for k in behavioral_keys if k in stored}
+    else:
         behavioral_features = estimate_behavioral_features(payload)
 
-    behavioral_features.pop("customerID", None)
+    behavioral_features = _apply_behavioral_overrides(behavioral_features, payload)
+    for key in _OVERRIDE_KEYS:
+        payload.pop(key, None)
     payload.update(behavioral_features)
     customer_data.update(behavioral_features)
+    return payload
 
+
+def predict_churn(customer_data: dict):
+    """Run churn probability scoring and top-5 SHAP driver extraction."""
+    payload = _prepare_customer_features(customer_data)
     features = preprocess_input(payload)
     probability = float(model.predict_proba(features.values)[0][1])
     prediction = int(probability >= 0.50)
@@ -202,5 +260,22 @@ def predict_churn(customer_data: dict):
         for feature, shap_value in zip(feature_columns, values)
     ]
     explanations.sort(key=lambda item: abs(item["impact"]), reverse=True)
-
     return prediction, probability, explanations[:5]
+
+
+def predict_batch_churn(customers: list[dict]) -> list[tuple[dict, int, float]]:
+    """Run vectorized churn scoring across multiple customer dicts."""
+    prepared_frames = []
+    enriched = []
+    for raw in customers:
+        item = dict(raw)
+        payload = _prepare_customer_features(item)
+        enriched.append(item)
+        prepared_frames.append(preprocess_input(payload))
+
+    batch_df = pd.concat(prepared_frames, ignore_index=True)
+    probs = model.predict_proba(batch_df.values)[:, 1]
+    return [
+        (item, int(float(prob) >= 0.50), float(prob))
+        for item, prob in zip(enriched, probs)
+    ]
