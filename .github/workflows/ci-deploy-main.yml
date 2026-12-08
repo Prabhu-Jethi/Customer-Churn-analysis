@@ -1,0 +1,227 @@
+name: Main CI & Pre-Deploy Gate
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+concurrency:
+  group: main-ci-cd-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  backend-tests:
+    name: Backend Lint & Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./churn-backend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install backend & CI dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install flake8 pytest uv
+          pip install -r requirements.txt
+
+      - name: Verify cross-platform uv dependency lock
+        run: uv pip compile --universal requirements.txt --python-version 3.12 -o /dev/null
+
+      - name: Run flake8 syntax & complexity gates
+        run: |
+          flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+          flake8 . --count --max-complexity=10 --max-line-length=127 --statistics
+
+      - name: Run unit & ASGI API test suite
+        run: pytest -v
+
+  frontend-build:
+    name: Frontend Build Check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./churn-frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: ./churn-frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Next.js production build
+        env:
+          NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL || 'https://churniq-server-fast.vercel.app' }}
+        run: npm run build
+
+  docs-integrity:
+    name: Docs & Asset Integrity
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify relative Markdown links and assets
+        run: python .github/scripts/verify_docs.py
+
+  integration-smoke:
+    name: Full-Stack Live Smoke Test
+    runs-on: ubuntu-latest
+    needs: [backend-tests, frontend-build, docs-integrity]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: ./churn-frontend/package-lock.json
+
+      - name: Install runtime dependencies & build local preview
+        run: |
+          pip install -r churn-backend/requirements.txt
+          npm --prefix churn-frontend ci
+          NEXT_PUBLIC_API_URL=http://127.0.0.1:8000 npm --prefix churn-frontend run build
+
+      - name: Boot live FastAPI + Next.js and verify E2E contracts
+        run: |
+          set -euo pipefail
+          (
+            cd churn-backend
+            uvicorn main:app --host 127.0.0.1 --port 8000 --log-level warning
+          ) &
+          BACK_PID=$!
+          (
+            cd churn-frontend
+            npx next start -H 127.0.0.1 -p 3000
+          ) &
+          FRONT_PID=$!
+          cleanup() {
+            kill "$BACK_PID" "$FRONT_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          python churn-backend/tests/smoke_integration.py
+
+  deploy-preview:
+    name: Deploy Vercel Preview (Post-Test)
+    runs-on: ubuntu-latest
+    needs: [backend-tests, frontend-build, docs-integrity, integration-smoke]
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Deploy Preview builds to Vercel when credentials exist
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_BACKEND_PROJECT_ID: ${{ secrets.VERCEL_BACKEND_PROJECT_ID }}
+          VERCEL_FRONTEND_PROJECT_ID: ${{ secrets.VERCEL_FRONTEND_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ]; then
+            echo "::notice::Pre-deploy checks passed. Add VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_BACKEND_PROJECT_ID, and VERCEL_FRONTEND_PROJECT_ID secrets to trigger gated Preview deploys from GitHub Actions."
+            exit 0
+          fi
+
+          if [ -n "$VERCEL_BACKEND_PROJECT_ID" ]; then
+            BACKEND_URL=$(cd churn-backend && VERCEL_PROJECT_ID="$VERCEL_BACKEND_PROJECT_ID" npx --yes vercel@latest deploy --yes --token="$VERCEL_TOKEN")
+            echo "- **Backend Preview:** $BACKEND_URL" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [ -n "$VERCEL_FRONTEND_PROJECT_ID" ]; then
+            FRONTEND_URL=$(cd churn-frontend && VERCEL_PROJECT_ID="$VERCEL_FRONTEND_PROJECT_ID" npx --yes vercel@latest deploy --yes --token="$VERCEL_TOKEN")
+            echo "- **Frontend Preview:** $FRONTEND_URL" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  deploy-production:
+    name: Deploy Vercel Production (Post-Test)
+    runs-on: ubuntu-latest
+    needs: [backend-tests, frontend-build, docs-integrity, integration-smoke]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment:
+      name: production
+      url: https://churniq-next.vercel.app
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Deploy Production builds to Vercel when credentials exist
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_BACKEND_PROJECT_ID: ${{ secrets.VERCEL_BACKEND_PROJECT_ID }}
+          VERCEL_FRONTEND_PROJECT_ID: ${{ secrets.VERCEL_FRONTEND_PROJECT_ID }}
+          VERCEL_BACKEND_DEPLOY_HOOK: ${{ secrets.VERCEL_BACKEND_DEPLOY_HOOK }}
+          VERCEL_FRONTEND_DEPLOY_HOOK: ${{ secrets.VERCEL_FRONTEND_DEPLOY_HOOK }}
+        run: |
+          set -euo pipefail
+          if [ -n "$VERCEL_TOKEN" ] && [ -n "$VERCEL_ORG_ID" ]; then
+            if [ -n "$VERCEL_BACKEND_PROJECT_ID" ]; then
+              BACKEND_URL=$(cd churn-backend && VERCEL_PROJECT_ID="$VERCEL_BACKEND_PROJECT_ID" npx --yes vercel@latest deploy --prod --yes --token="$VERCEL_TOKEN")
+              echo "- **Backend Production:** $BACKEND_URL" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if [ -n "$VERCEL_FRONTEND_PROJECT_ID" ]; then
+              FRONTEND_URL=$(cd churn-frontend && VERCEL_PROJECT_ID="$VERCEL_FRONTEND_PROJECT_ID" npx --yes vercel@latest deploy --prod --yes --token="$VERCEL_TOKEN")
+              echo "- **Frontend Production:** $FRONTEND_URL" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          elif [ -n "$VERCEL_BACKEND_DEPLOY_HOOK" ] || [ -n "$VERCEL_FRONTEND_DEPLOY_HOOK" ]; then
+            if [ -n "$VERCEL_BACKEND_DEPLOY_HOOK" ]; then
+              curl -fsS -X POST "$VERCEL_BACKEND_DEPLOY_HOOK" > /dev/null
+              echo "- **Backend Production Deploy Hook:** Triggered" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if [ -n "$VERCEL_FRONTEND_DEPLOY_HOOK" ]; then
+              curl -fsS -X POST "$VERCEL_FRONTEND_DEPLOY_HOOK" > /dev/null
+              echo "- **Frontend Production Deploy Hook:** Triggered" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            echo "::notice::All pre-production tests passed. Configure VERCEL_TOKEN + project IDs (or Vercel Deploy Hooks) in GitHub Secrets and disable un-gated Vercel Git auto-deploy to enforce strictly CI-gated Production deployments."
+          fi
