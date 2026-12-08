@@ -2,11 +2,7 @@ name: Backend CI
 
 on:
   push:
-    branches: [ "main", "master", "fixes" ]
-    paths:
-      - 'churn-backend/**'
-  pull_request:
-    branches: [ "main", "master" ]
+    branches: [ "fixes", "feature/**" ]
     paths:
       - 'churn-backend/**'
 

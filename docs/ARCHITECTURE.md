@@ -74,13 +74,14 @@ flowchart TD
 
 ## 4. CI/CD & Deployment Architecture
 
-1. **Continuous Integration (GitHub Actions):**
-   - `frontend-ci.yml`: Runs on pushes/PRs touching `churn-frontend/**`; sets up Node 20, runs `npm ci` and `npm run build`.
-   - `backend-ci.yml`: Runs on pushes/PRs touching `churn-backend/**`; sets up Python 3.12, installs `requirements.txt`, enforces fatal `flake8` syntax checks (`E9,F63,F7,F82`).
-   - `docker-ci.yml`: Validates multi-service container builds for both `churn-backend/Dockerfile` and `churn-frontend/Dockerfile`.
+1. **Continuous Integration & Pre-Deploy Gate (GitHub Actions):**
+   - `ci-deploy-main.yml`: Runs on **every** push/merge to `main` and every Pull Request targeting `main` (zero path filters). Enforces `backend-tests` (`uv pip compile --universal`, `flake8`, `pytest`), `frontend-build` (`npm ci` + `npm run build`), `docs-integrity` (`.github/scripts/verify_docs.py`), and `integration-smoke` (live `uvicorn` + `next start` checked by `churn-backend/tests/smoke_integration.py`) before gated `deploy-preview` / `deploy-production` jobs execute.
+   - `backend-ci.yml` & `frontend-ci.yml`: Provide fast path-filtered checks on feature branches (`fixes`, `feature/**`) prior to opening a PR to `main`.
+   - `docker-ci.yml`: Validates multi-service container builds for both `churn-backend/Dockerfile` and `churn-frontend/Dockerfile` on `main`.
 2. **Continuous Deployment (Vercel):**
    - Frontend deploys statically via Next.js build pipeline (`churniq-next.vercel.app`) with `NEXT_PUBLIC_API_URL` injected at build time.
    - Backend deploys via `@vercel/python` serverless runtime configured in `churn-backend/vercel.json` (`churniq-server-fast.vercel.app`).
+   - Once `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_BACKEND_PROJECT_ID`, and `VERCEL_FRONTEND_PROJECT_ID` (or deploy hooks) are configured in GitHub Secrets and un-gated Vercel auto-deploys are disabled, Preview and Production builds trigger solely after `ci-deploy-main.yml` passes.
 
 ---
 

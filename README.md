@@ -6,8 +6,8 @@
 
 [![Live App](https://img.shields.io/badge/Live%20Demo-churniq--next.vercel.app-10b981?style=for-the-badge&logo=vercel)](https://churniq-next.vercel.app)
 [![API Swagger](https://img.shields.io/badge/FastAPI%20Docs-churniq--server--fast-009688?style=for-the-badge&logo=fastapi)](https://churniq-server-fast.vercel.app/docs)
-[![Backend CI](https://img.shields.io/github/actions/workflow/status/Prabhu-Jethi/Customer-Churn-analysis/backend-ci.yml?branch=main&label=Backend%20CI&style=for-the-badge)](https://github.com/Prabhu-Jethi/Customer-Churn-analysis/actions/workflows/backend-ci.yml)
-[![Frontend CI](https://img.shields.io/github/actions/workflow/status/Prabhu-Jethi/Customer-Churn-analysis/frontend-ci.yml?branch=main&label=Frontend%20CI&style=for-the-badge)](https://github.com/Prabhu-Jethi/Customer-Churn-analysis/actions/workflows/frontend-ci.yml)
+[![Main CI & Deploy](https://img.shields.io/github/actions/workflow/status/Prabhu-Jethi/Customer-Churn-analysis/ci-deploy-main.yml?branch=main&label=Main%20CI%20Gate&style=for-the-badge)](https://github.com/Prabhu-Jethi/Customer-Churn-analysis/actions/workflows/ci-deploy-main.yml)
+[![Docker CI](https://img.shields.io/github/actions/workflow/status/Prabhu-Jethi/Customer-Churn-analysis/docker-ci.yml?branch=main&label=Docker%20CI&style=for-the-badge)](https://github.com/Prabhu-Jethi/Customer-Churn-analysis/actions/workflows/docker-ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](./LICENSE)
 
 [Live App](https://churniq-next.vercel.app) · [API Swagger UI](https://churniq-server-fast.vercel.app/docs) · [Use Cases & Walkthrough](./USE_CASE.md) · [Architecture](./docs/ARCHITECTURE.md) · [API Docs](./docs/API_DOCUMENTATION.md)
@@ -155,10 +155,13 @@ Trained on the **IBM Telco Customer Churn dataset (`7,043` customers)** enriched
 
 ```text
 Customer-Churn-analysis/
-├── .github/workflows/
-│   ├── backend-ci.yml                  # Python 3.12, uv lock check, flake8 & tests
-│   ├── frontend-ci.yml                 # Node 20 + Next.js production build CI
-│   └── docker-ci.yml                   # Multi-service Docker build verification
+├── .github/
+│   ├── scripts/verify_docs.py          # Relative markdown & image link verification
+│   └── workflows/
+│       ├── ci-deploy-main.yml          # Main branch & PR pre-deploy test + Vercel gate
+│       ├── backend-ci.yml              # Feature branch Python 3.12 + flake8 + tests
+│       ├── frontend-ci.yml             # Feature branch Node 20 + Next.js build check
+│       └── docker-ci.yml               # Multi-service Docker build verification
 ├── churn-backend/
 │   ├── data/                           # Telco CSV, behavioral logs & master_training_data.csv
 │   ├── models/                         # model.pkl, scaler.pkl, feature_columns.pkl
@@ -172,6 +175,7 @@ Customer-Churn-analysis/
 │   │   ├── behavioral_features.py      # 30d / 90d rolling feature aggregations
 │   │   └── preprocessing.py            # Deterministic 38-feature alignment pipeline
 │   ├── tests/
+│   │   ├── smoke_integration.py        # Live Next.js + FastAPI HTTP E2E smoke test
 │   │   ├── test_api.py                 # ASGI endpoint & simulation test suite
 │   │   └── test_preprocessing.py       # Feature encoding & SHAP label contract tests
 │   ├── training/train_churn_model.py   # Multi-model training & benchmark script
@@ -269,9 +273,21 @@ flake8 churn-backend --count --max-complexity=10 --max-line-length=127 --statist
 # Backend unit & API tests
 python -m unittest discover -s churn-backend/tests -v
 
+# Docs relative link & image asset integrity check
+python .github/scripts/verify_docs.py
+
 # Frontend production build
 npm --prefix churn-frontend run build
 ```
+
+### CI/CD Pre-Deploy Quality Gate (`main`)
+Every commit, merge, or Pull Request targeting `main` automatically runs [ci-deploy-main.yml](./.github/workflows/ci-deploy-main.yml) before Preview or Production promotion:
+
+1. **`backend-tests`:** Verifies `uv pip compile --universal`, strict `flake8` lint + complexity gates, and all `pytest` unit/ASGI tests.
+2. **`frontend-build`:** Installs packages via `npm ci` and verifies `next build`.
+3. **`docs-integrity`:** Confirms zero broken relative markdown or screenshot paths across documentation.
+4. **`integration-smoke`:** Boots live `uvicorn` (`:8000`) + `next start` (`:3000`) and executes `churn-backend/tests/smoke_integration.py` across SSR HTML, CORS, `/health`, `/analytics`, `/customers`, `/predict`, `/simulate`, and `/predict/batch`.
+5. **`deploy-preview` / `deploy-production`:** Runs strictly `needs: [backend-tests, frontend-build, docs-integrity, integration-smoke]`. Add `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_BACKEND_PROJECT_ID`, and `VERCEL_FRONTEND_PROJECT_ID` (or deploy hooks) in GitHub Secrets and disable un-gated Vercel Git auto-deploys to make GitHub Actions the sole deployment gate.
 
 ---
 

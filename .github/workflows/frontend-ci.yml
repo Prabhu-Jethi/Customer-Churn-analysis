@@ -2,11 +2,7 @@ name: Frontend CI
 
 on:
   push:
-    branches: [ "main", "master" ]
-    paths:
-      - 'churn-frontend/**'
-  pull_request:
-    branches: [ "main", "master" ]
+    branches: [ "fixes", "feature/**" ]
     paths:
       - 'churn-frontend/**'
 
