@@ -12,7 +12,10 @@ This document details **ChurnIQ's business use cases**, **visual platform walkth
 ### 1.1 Hero Risk Preview & Benchmark Credibility
 ChurnIQ opens with an interactive preview of live risk scoring alongside verified model benchmarks (`0.92` ROC-AUC, `87.4%` churn recall at the `0.25` medium-risk threshold, and `7,043` analyzed Telco accounts). The orbital preview card surfaces the active prediction tier, model engine, and primary risk driver (`Contract`) immediately above the fold.
 
-![ChurnIQ Hero Risk Preview](./docs/assets/churniq-hero.jpg)
+
+
+https://github.com/user-attachments/assets/c072330e-b808-45a6-b7e4-02b862cbe2d9
+
 
 ---
 
